@@ -16,6 +16,9 @@ interface Props {
   // w34-2: Cron engine status for StatusLine display
   cronDegraded?: boolean;
   cronFailures?: number;
+  // C7 (B10 W1-3): --bod 面席位徽标（'常驻 BOD'）+只读跟随态标示——W1 静态形（租约面 W2 接线）
+  seatBadge?: string | null;
+  readOnlyFollow?: boolean;
 }
 
 // P2-Batch1-#4: Simple git branch detection (no external dependency)
@@ -45,6 +48,8 @@ export default function StatusLine({
   maxContextMessages = 100, // Arbitrary baseline for 100% context
   cronDegraded = false,
   cronFailures = 0,
+  seatBadge = null,
+  readOnlyFollow = false,
 }: Props) {
   const cwdShort = cwd.length > 30 ? '…' + cwd.slice(-29) : cwd;
 
@@ -67,9 +72,15 @@ export default function StatusLine({
     ? `  │  ⚠ cron:degraded${cronFailures > 0 ? ` (${cronFailures} failures)` : ''}`
     : '';
 
+  // C7 (B10 W1-3): 席位徽标+只读跟随标示段（--bod 面）——状态条=席位名+现役五项（model/
+  // git/cwd/ctx%/tokens 即 M-001 水位/活动面投影·M-001 五要素完整复刻候 W2 联调定形）。
+  const seatSegment = seatBadge
+    ? `  │  ${seatBadge}${readOnlyFollow ? '（只读跟随）' : ''}`
+    : '';
+
   return React.createElement(Box, { flexDirection: "row" },
     React.createElement(Text, { dimColor: true, wrap: "truncate" },
-      `${model}  │  ${cachedBranch}  │  ${cwdShort}  │  ctx:${ctxPercent}%  │  ${tokenDisplay} tokens${cronDegradedSegment}`
+      `${model}  │  ${cachedBranch}  │  ${cwdShort}  │  ctx:${ctxPercent}%  │  ${tokenDisplay} tokens${cronDegradedSegment}${seatSegment}`
     )
   );
 }

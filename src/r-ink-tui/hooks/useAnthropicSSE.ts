@@ -26,6 +26,9 @@ export function connectAnthropicSSE(opts: AnthropicSSEOptions): () => void {
           'content-type': 'application/json',
           'anthropic-version': '2023-06-01',
           'x-api-key': 'trilc-local',
+          // daemon P0 全局 token 门（2026-12-12 CEO「你好 401」实锚）：TUI 客户端
+          // 必须带 X-Internal-Token——HKCU 用户级 TRILC_INTERNAL_TOKEN 新进程自动继承。
+          'x-internal-token': process.env.TRILC_INTERNAL_TOKEN ?? '',
         },
         body: JSON.stringify(opts.body),
         signal: controller.signal,

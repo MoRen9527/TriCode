@@ -10,6 +10,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { randomUUID } from 'node:crypto';
 
 /** ACP method 名集中定义 —— 段 2 对真 dsh 联调时如帧名有出入, 改这一处。 */
 export const ACP_METHODS = {
@@ -23,6 +24,33 @@ export const ACP_METHODS = {
 
 /** 唯一通知 method: SessionNotification{sessionId, update{sessionUpdate 判别}}。 */
 export const ACP_NOTIFICATION_METHOD = 'session/update';
+
+// ── C5 历史回填协议（客户端端·W1-2 fixture 形对表·服务端环形缓冲=W2 中继面）──
+// 接入时序: backfill_request → 中继返 {turns:[...]}（按轮计·N=200 轮 env 可配·v1.0 裁③
+// 修正）→ 渲染毕 subscribe live（先回填后跟 live·UX6·D2 白屏消）。
+export const ACP_RELAY_METHODS = {
+  backfillRequest: 'backfill_request',
+  subscribe: 'subscribe',
+} as const;
+
+export interface AcpBackfillTurn {
+  msgId: string;
+  role: string;
+  text: string;
+  at?: string;
+  /** M-7 重投标记: 该轮曾被打断后重入队（requeue 面·与 F-N2 去重区分）。 */
+  interruptedRetry?: boolean;
+}
+
+// ── C9 入队回执通知判别名（W1 fixture 形·中继 W2 按此发）──
+// 中继收到 prompt（排队态）→ 先发 session/update{sessionUpdate:'relay_queued',
+// position:N, msgId} → turn 开始 → 正常 update 流。
+export const ACP_RELAY_QUEUED_UPDATE = 'relay_queued';
+
+/** M-7 客户端面: msg_id 客户端生成·中继不重造（同 msg_id 异内容 409·重投带标记）。 */
+export function newMsgId(): string {
+  return randomUUID();
+}
 
 /** prompt 为长跑请求 (等 settlement), 硬超时给长窗; 其余请求走缺省。 */
 export const ACP_PROMPT_TIMEOUT_MS = 15 * 60_000;
@@ -46,6 +74,28 @@ export interface AcpClientOptions {
   debug?: (line: string) => void;
   /** Windows 缺省 true（npm shim=.cmd·Node22 无 shell spawn 拒——经 cmd /c 解析）; 测试注入形传 false。 */
   shell?: boolean;
+  /** C3（W1-3·B10-2 裁①）: 传输层注入形（socket 等）——缺省 null=stdio 现役形零行为变化。 */
+  transport?: AcpTransport;
+}
+
+// ── C3 传输层抽象（W1-3·B10-2 裁① socket=WebSocket·127.0.0.1 同构）──
+// stdio 现有实现保留（AcpClient 内建链·缺省零变化）；WebSocketTransport=中继面新实现
+// （--bod·loopback 窄面+B1 token 门首帧注入点）。帧形=newline-delimited JSON-RPC 行
+// （与 stdio 同构·writeLine 收已序列化行含 \n）。
+export interface AcpTransport {
+  start(handlers: {
+    onLine: (line: string) => void;
+    onExit: (code: number | null, err?: Error) => void;
+  }): void;
+  /** 写一行（调用方保证含尾 \n）。不活跃态=throw（client 层折 AcpClientError）。 */
+  writeLine(line: string): void;
+  /** 优雅收尾（宽限后强断）。 */
+  dispose(graceMs: number): Promise<void>;
+  /** C1 勘正形进程级/连接级 abort（exit=ack 等价·resolve 时 handlers.onExit 已可达）。 */
+  abortSession(graceMs: number): Promise<void>;
+  readonly running: boolean;
+  /** 错误诊断尾（socket 面=空串）。 */
+  readonly stderrTail: string;
 }
 
 interface PendingEntry {
@@ -84,6 +134,7 @@ export class AcpClient {
   private nextId = 1;
   private stderrTail = '';
   private exited = false;
+  private started = false;
   private notificationHandler: ((params: { sessionId: string; update: Record<string, unknown> }) => void) | null = null;
   private exitHandler: ((code: number | null) => void) | null = null;
 
@@ -94,6 +145,7 @@ export class AcpClient {
   private readonly promptTimeoutMs: number;
   private readonly shell: boolean;
   private readonly debug: (line: string) => void;
+  private readonly extTransport: AcpTransport | null;
 
   constructor(opts: AcpClientOptions = {}) {
     this.command = opts.command ?? process.env.DSH_BIN ?? 'dsh';
@@ -103,14 +155,17 @@ export class AcpClient {
     this.promptTimeoutMs = opts.promptTimeoutMs ?? ACP_PROMPT_TIMEOUT_MS;
     this.shell = opts.shell ?? process.platform === 'win32';
     this.debug = opts.debug ?? (() => {});
+    this.extTransport = opts.transport ?? null;
   }
 
   get running(): boolean {
+    if (this.extTransport) return !this.exited;
     return this.child !== null && !this.exited && this.child.exitCode === null;
   }
 
   /** 进程 stderr 尾部 (≤4KB) —— 错误诊断面。 */
   get stderrTailContent(): string {
+    if (this.extTransport) return this.extTransport.stderrTail;
     return this.stderrTail;
   }
 
@@ -124,6 +179,18 @@ export class AcpClient {
 
   /** spawn 子进程并接管 stdout 帧流 / stderr 尾部捕获 / exit 清理。 */
   start(): void {
+    const transport = this.extTransport;
+    if (transport) {
+      // C3 注入形: 传输层启动（socket 等）——帧流经 onLine→handleLine·exit→handleExit。
+      if (this.started) throw new AcpClientError('already started', 'protocol');
+      this.started = true;
+      this.exited = false;
+      transport.start({
+        onLine: (line) => this.handleLine(line),
+        onExit: (code, err) => this.handleExit(code, err ? new AcpClientError(`transport error: ${err.message}`, 'spawn', transport.stderrTail) : undefined),
+      });
+      return;
+    }
     if (this.child) throw new AcpClientError('already started', 'protocol');
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -153,6 +220,11 @@ export class AcpClient {
 
   /** 载荷帧 → 传输行 (newline-delimited; 零内容面日志责任在调用方 debug)。 */
   private writeFrame(frame: JsonRpcFrame): void {
+    if (this.extTransport) {
+      if (this.exited) throw new AcpClientError('transport not running', 'exited', this.stderrTailContent);
+      this.extTransport.writeLine(JSON.stringify(frame) + '\n');
+      return;
+    }
     const child = this.child;
     if (!child || this.exited) throw new AcpClientError('child process not running', 'exited', this.stderrTail);
     child.stdin.write(JSON.stringify(frame) + '\n');
@@ -214,7 +286,9 @@ export class AcpClient {
    * D-46: debug 只记 method。
    */
   async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
-    if (!this.child || this.exited) throw new AcpClientError('child process not running', 'exited', this.stderrTail);
+    // C3: transport 注入形活性=未 exited（连接态由 writeLine 守卫）·stdio 形活性=child 在且未 exited。
+    const active = this.extTransport ? !this.exited : Boolean(this.child) && !this.exited;
+    if (!active) throw new AcpClientError('child process not running', 'exited', this.stderrTailContent);
     const id = this.nextId++;
     const frame: JsonRpcRequest = { jsonrpc: '2.0', id, method, params };
     const timeout = timeoutMs ?? this.requestTimeoutMs;
@@ -271,8 +345,35 @@ export class AcpClient {
     return this.request(ACP_METHODS.sessionClose, { sessionId }).catch(() => undefined);
   }
 
+  // ── C5/M-7 中继面扩展（W1 fixture 形对表·服务端=W2 中继面）──
+
+  /** C5: 历史回填请求（按轮计·limit 缺省=中继 env 配置形 N=200 轮）。 */
+  backfillTurns(limit?: number): Promise<{ turns: AcpBackfillTurn[] }> {
+    return this.request(ACP_RELAY_METHODS.backfillRequest, { ...(limit !== undefined ? { limit } : {}) });
+  }
+
+  /** C5: 回填渲染毕 subscribe live（先回填后跟·live 流经 session/update 通知）。 */
+  subscribeLive(): Promise<unknown> {
+    return this.request(ACP_RELAY_METHODS.subscribe, {});
+  }
+
+  /** M-7: 中继面 prompt（msg_id 客户端生成·params 扩展字段 relayMsgId·中继不重造）。
+   *  重投形（上次被打断件重入队·M-7）: interruptedRetry=true 带标记。 */
+  relayPrompt(sessionId: string, prompt: AcpPromptContentBlock[], msgId: string, interruptedRetry?: boolean): Promise<{ stopReason?: string }> {
+    return this.request(ACP_METHODS.sessionPrompt, {
+      sessionId,
+      prompt,
+      relayMsgId: msgId,
+      ...(interruptedRetry ? { interruptedRetry: true } : {}),
+    }, this.promptTimeoutMs);
+  }
+
   /** 优雅收尾: close(尽力) → 短宽限 → kill。进程边界兜底, 段不删历史。 */
   async dispose(graceMs = 1500): Promise<void> {
+    if (this.extTransport) {
+      await this.extTransport.dispose(graceMs);
+      return;
+    }
     const child = this.child;
     if (!child || this.exited) return;
     try { child.stdin.end(); } catch { /* already gone */ }
@@ -284,5 +385,114 @@ export class AcpClient {
       child.once('exit', () => { clearTimeout(timer); resolve(); });
     });
     this.handleExit(child.exitCode);
+  }
+
+  /**
+   * C1 勘正形（M-1 终形 §二 3·W0-1 契约套③实锚 dsh session/cancel -32601 零支持）:
+   * abort=进程级终止 —— 零协议 cancel 请求发送（发了也是 -32601 死信）。
+   * resolve=exit 事件已到（ack 等价）—— 调用方（useAcpSession.abort）收到 resolve
+   * 才置 idle（「收到 ack 才置 idle」语义保留·ack=进程 exit 等价形）。
+   * 会话段不删（dsh 侧 persist·resume 续接=P3 实证）—— 客户端 reboot 链由 hook 层承担。
+   */
+  abortSession(graceMs = 2000): Promise<void> {
+    if (this.extTransport) {
+      return this.extTransport.abortSession(graceMs);
+    }
+    const child = this.child;
+    if (!child || this.exited) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      if (child.exitCode !== null) { this.handleExit(child.exitCode); resolve(); return; }
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      }, graceMs);
+      child.once('exit', (code) => { clearTimeout(timer); this.handleExit(code); resolve(); });
+      try { child.kill(); } catch { /* already gone */ resolve(); }
+    });
+  }
+}
+
+// ── C3: WebSocket 传输实现（W1-3·B10-2 裁① socket=WebSocket）──
+// loopback 窄面（127.0.0.1·中继侧 W2 建面）——内置 WebSocket（node:22 globalThis·零新依赖）。
+// 帧通道=newline-delimited JSON-RPC 行（与 stdio 同构·行缓冲拼接跨帧半行）。
+// B1 token 门=连接即发首帧 auth（{type:'auth',token} 预留形·中继侧 W2 定形——W1 客户端
+// 注入点已备·不带 token=不发 auth 帧零行为）。
+export class WebSocketTransport implements AcpTransport {
+  private ws: WebSocket | null = null;
+  private closed = false;
+  private lineBuf = '';
+  constructor(private readonly url: string, private readonly authToken?: string) {}
+
+  get running(): boolean {
+    return this.ws !== null && !this.closed && this.ws.readyState === 1;
+  }
+
+  get stderrTail(): string {
+    return '';
+  }
+
+  start(handlers: { onLine: (line: string) => void; onExit: (code: number | null, err?: Error) => void }): void {
+    if (this.ws) throw new AcpClientError('already started', 'protocol');
+    if (typeof WebSocket === 'undefined') {
+      handlers.onExit(null, new AcpClientError('WebSocket unavailable in this runtime', 'spawn'));
+      return;
+    }
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+    this.closed = false;
+    this.lineBuf = '';
+    ws.onopen = () => {
+      if (this.authToken) {
+        try { ws.send(JSON.stringify({ type: 'auth', token: this.authToken }) + '\n'); } catch { /* close 随附 */ }
+      }
+    };
+    ws.onmessage = (ev: MessageEvent) => {
+      const text = typeof ev.data === 'string' ? ev.data : '';
+      this.lineBuf += text;
+      let idx: number;
+      while ((idx = this.lineBuf.indexOf('\n')) >= 0) {
+        const line = this.lineBuf.slice(0, idx);
+        this.lineBuf = this.lineBuf.slice(idx + 1);
+        if (line.trim()) handlers.onLine(line);
+      }
+    };
+    ws.onclose = (ev: CloseEvent) => {
+      if (this.closed) return;
+      this.closed = true;
+      handlers.onExit(typeof ev?.code === 'number' ? ev.code : null);
+    };
+    ws.onerror = () => { /* close 事件随附——onclose 统一收口（零双投） */ };
+  }
+
+  writeLine(line: string): void {
+    const ws = this.ws;
+    if (!ws || this.closed || ws.readyState !== 1) {
+      throw new AcpClientError('transport not running', 'exited', this.stderrTail);
+    }
+    ws.send(line);
+  }
+
+  async dispose(graceMs = 1500): Promise<void> {
+    const ws = this.ws;
+    if (!ws || this.closed) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch { /* already gone */ }
+        resolve();
+      }, graceMs);
+      ws.addEventListener('close', () => { clearTimeout(timer); resolve(); }, { once: true });
+      try { ws.close(); } catch { /* already gone */ }
+    });
+    this.closed = true;
+  }
+
+  /** C1 勘正形 socket 面：abort=即断连接（exit 事件=ack 等价）——打断排队语义在中继侧队列面。 */
+  async abortSession(_graceMs = 0): Promise<void> {
+    const ws = this.ws;
+    if (!ws || this.closed) return;
+    await new Promise<void>((resolve) => {
+      ws.addEventListener('close', () => resolve(), { once: true });
+      try { ws.close(); } catch { /* already gone */ resolve(); }
+    });
+    this.closed = true;
   }
 }

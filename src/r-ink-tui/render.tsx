@@ -24,10 +24,13 @@ export interface TUIResumeOptions {
   systemPrompt?: string;
   // D' 段 1 (架构稿裁决②): 'acp' → useAcpSession (dsh --profile acp 子进程面);
   // 缺省 'daemon' → useChat (8711 Anthropic 面, 现役链路不动)。
-  backend?: 'daemon' | 'acp';
+  // W1-3 (B10): 'bod' → useAcpSession bodMode (中继 WebSocketTransport·零本地 spawn dsh)。
+  backend?: 'daemon' | 'acp' | 'bod';
+  /** W1-3: --bod 中继面连接参数（loopback WebSocket·B1 token 门注入点）。 */
+  bodRelay?: { url: string; token?: string };
 }
 
-export async function startTUI(resume?: TUIResumeOptions): Promise<{ unmount: () => void; waitUntilExit: () => Promise<void> }> {
+export async function startTUI(resume?: TUIResumeOptions, onExitRef?: React.MutableRefObject<(() => void) | null>): Promise<{ unmount: () => void; waitUntilExit: () => Promise<void> }> {
   let exitResolve: (() => void) | null = null;
   const exitPromise = new Promise<void>(r => { exitResolve = r; });
 
@@ -83,7 +86,7 @@ export async function startTUI(resume?: TUIResumeOptions): Promise<{ unmount: ()
     : process.stdin;
 
   const appElement = React.createElement(ThemeProvider, null,
-    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend })
+    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend, onExitRef, bodRelay: resume?.bodRelay })
   );
 
   // Wrap with InputContext when using CC input pipeline
@@ -101,6 +104,20 @@ export async function startTUI(resume?: TUIResumeOptions): Promise<{ unmount: ()
     exitOnCtrlC: false,
     patchConsole: false,
   });
+
+  // /exit 正形（CEO 2026-12-12：清屏后 Ink 补帧残尾实锚）——先 unmount 停渲染，
+  // 再写 CC 清屏序列，最后 exit。经 onExitRef 注入 App（/exit 与 Ctrl+C 双击共用）。
+  const doExit = () => {
+    try { unmount(); } catch { /* best-effort */ }
+    try { pipeline?.dispose(); } catch { /* 重复 dispose/异态不阻退出 */ }
+    // Ink 渲染是异步队列：unmount 的终帧在同步清屏之后才 flush（盖屏实锚·
+    // CEO 三轮验证）——清屏必须排在渲染队列 flush 之后，80ms 后再 exit。
+    setTimeout(() => {
+      try { process.stdout.write('\x1b[2J\x1b[3J\x1b[H'); } catch { /* best-effort */ }
+      process.exit(0);
+    }, 80);
+  };
+  if (onExitRef) onExitRef.current = doExit;
 
   return {
     unmount: () => {

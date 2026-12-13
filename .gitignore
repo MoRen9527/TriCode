@@ -1,3 +1,10 @@
-
+# TriCode git 锚定形（W2-0①·B10 W2 段·2026-12-13）
+# 制品面不入库：node_modules/dist=构建产物·b10-dsh-env*=dsh 局部装形制品
+# （锁版真源=TOS 制品 tarball sha256_16=ce895e273bd76b63·P1 卷锚——零制品入库）
 node_modules/
 dist/
+test/b10-dsh-env/
+test/b10-dsh-env2/
+test/b10-dsh-env3/
+*.log
+.DS_Store

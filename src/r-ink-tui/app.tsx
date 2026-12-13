@@ -5,8 +5,9 @@
 // NOTE: type annotations were lost during a git-checkout recovery incident;
 // this file was restored from the compiled backup (dist/tui/app.js). Re-add
 // types during Phase 2 (fork migration).
-import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Box, Text } from './fork.js';
+import { WebSocketTransport } from './acp/acp-client.js';
 import stringWidth from 'string-width';
 // P10: CC terminal input layer replaces npm ink useInput
 import { useInput } from './hooks/useTerminalInput.js';
@@ -99,13 +100,32 @@ function renderMessage(msg, verbose) {
         return React.createElement(UserMessage, { msg });
     return React.createElement(AssistantMessage, { msg, verbose });
 }
-export default function App({ onAbortRef, onCtrlCRef, resume, backend }) {
+export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef, bodRelay }) {
+    // /exit·Ctrl+C 双击退出清屏（CEO 2026-12-12：残帧混屏实锚）——必须定义在
+    // App 体内：onExitRef 是 prop，模块级引用=ReferenceError（二次退出报错实锚）。
+    // 序列照 reference/claude-code-2.1.88/src/ink/clearTerminal.ts（2J+3J+H）。
+    function exitClean(): void {
+        if (onExitRef?.current) { onExitRef.current(); return; }
+        // 同 doExit：清屏排在 Ink 异步渲染队列之后（80ms）再退出。
+        setTimeout(() => {
+            try { process.stdout.write('\x1b[2J\x1b[3J\x1b[H'); } catch { /* best-effort */ }
+            process.exit(0);
+        }, 80);
+    }
     // ── D' 段 1: 后端选择 (架构稿裁决②·--acp 纯新增分支) ──
     // rules-of-hooks: 两 hook 恒序调用; enabled=false 时 useAcpSession 零
     // spawn 零副作用 (惰性态), useChat 缺省链路一字不动。ACP 面段落 resume
     // 由 dsh session/list 自管 (daemon resumeOpts 只在 daemon 面消费)。
     const acpBackend = backend === 'acp';
-    const acp = useAcpSession({ enabled: acpBackend });
+    // ── C4/W1-3: --bod 中继面（socket 传输·WebSocketTransport 注入·C3/B10-2 裁①）──
+    const bodRelayMode = backend === 'bod';
+    // transport mount 一次构造（渲染体零 new——WebSocket 连接生命周期=组件生命周期）
+    const bodTransport = useMemo(
+      () => (bodRelayMode && bodRelay ? new WebSocketTransport(bodRelay.url, bodRelay.token) : undefined),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次形（url/token 由 cli 层定·重连=W2 面）
+      [],
+    );
+    const acp = useAcpSession({ enabled: acpBackend || bodRelayMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : {}) });
     const daemonChat = useChat();
     const active = acpBackend ? acp : daemonChat;
     const { messages, send, isLoading, requestState, error, abort, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel } = active;
@@ -187,7 +207,7 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend }) {
         // Use setImmediate to let Ink finish current render cycle before exiting.
         // Direct process.exit() during SIGINT handler can corrupt stdout and
         // leave the terminal in an inconsistent state.
-        setImmediate(() => process.exit(0));
+        exitClean();
     });
     useEffect(() => {
         if (onCtrlCRef)
@@ -215,7 +235,7 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend }) {
         })();
     }, [messages.length, isLoading, clearMessages, addSystemMessage]);
     const COMMANDS = {
-        '/exit': { desc: 'Exit TriCade', handler: () => { setImmediate(() => process.exit(0)); return ''; } },
+        '/exit': { desc: 'Exit TriCade', handler: () => { exitClean(); return ''; } },
         '/init': { desc: 'Analyze project & generate CLAUDE.md (AI-driven; "/init local" = offline)', handler: async (args) => {
                 // CC-fidelity P4: /init delegates to the AI — it explores the codebase
                 // with Read/Glob, optionally clarifies priorities via ask_user_question,
@@ -320,12 +340,12 @@ Edit this file to add project-specific instructions.
         '/clear': { desc: 'Clear message history', handler: () => { clearMessages(); return 'Cleared.'; } },
         '/model': { desc: 'Show or switch model', handler: (args) => {
                 if (!args) {
-                    return `Current model: ${model}\n\nAvailable models:\n  deepseek-v4-pro (full capability)\n  deepseek-v4-flash (fast)\n\nUsage: /model <name>`;
+                    return `Current model: ${model}\n\nAvailable models:\n  glm-5.3-flash (default·bigmodel GLM 正门)\n  glm-5.3 (full capability)\n  deepseek-v4-pro (full capability)\n  deepseek-v4-flash (fast)\n\nUsage: /model <name>`;
                 }
                 const targetModel = args.toLowerCase().trim();
                 // Validate model name
-                if (targetModel !== 'deepseek-v4-pro' && targetModel !== 'deepseek-v4-flash') {
-                    return `Unknown model: ${args}\n\nAvailable: deepseek-v4-pro, deepseek-v4-flash`;
+                if (!['glm-5.3-flash', 'glm-5.3', 'deepseek-v4-pro', 'deepseek-v4-flash'].includes(targetModel)) {
+                    return `Unknown model: ${args}\n\nAvailable: glm-5.3-flash, glm-5.3, deepseek-v4-pro, deepseek-v4-flash`;
                 }
                 setModel(targetModel);
                 return `Switched to ${targetModel}`;
@@ -565,10 +585,19 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
         // it fetches the session's systemPrompt (onboarding persona) and
         // setSystemPrompt()s it into useChat. The display layer keeps using
         // resume.messages (same daemon source as loadSession's return).
+        // M4.5 补（CEO「载入的不是 cos 系统提示词」实锚）：resume.systemPrompt
+        // （--agent 契约人格·cli 注入）在 loadSession 无 systemPrompt 时兜底生效。
         if (resume.sessionId) {
-            loadSession(resume.sessionId).then(() => setResumeLoaded(true)).catch(() => setResumeLoaded(true));
+            loadSession(resume.sessionId).then((r) => {
+                if (!r?.systemPrompt && resume.systemPrompt) daemonChat.setSystemPrompt(resume.systemPrompt);
+                setResumeLoaded(true);
+            }).catch(() => {
+                if (resume.systemPrompt) daemonChat.setSystemPrompt(resume.systemPrompt);
+                setResumeLoaded(true);
+            });
         }
         else {
+            if (resume.systemPrompt) daemonChat.setSystemPrompt(resume.systemPrompt);
             setResumeLoaded(true);
         }
     }, [resume, resumeLoaded, loadSession]);
@@ -622,7 +651,7 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
     // After each render, position the terminal's physical cursor at the input
     // caret so IME composition (CJK input) renders candidates inline.
     //
-    return React.createElement(Box, { flexDirection: "column", height: "100%" }, React.createElement(Box, { flexGrow: 1, flexDirection: "column" }, displayMsgs.length === 0 && !hasStreaming && React.createElement(Box, { paddingY: 1 }, React.createElement(Text, { color: theme.info, bold: true }, "TriCade v0.4.0"), React.createElement(Text, { dimColor: true }, resume ? "Session: " + (resume.sessionId ?? '(loaded)') + " — Type and Enter. /exit to quit." : "Type and Enter. /exit to quit. Ctrl+C twice.")), resumeMsgs.length > 0 && messages.length === 0 && React.createElement(Box, { paddingY: 0 }, React.createElement(Text, { dimColor: true }, "── Resumed " + resumeMsgs.length + " messages ──")), acpBackend && acp.todos.length > 0 && React.createElement(TodoPanel, { tasks: acp.todos, title: "Plan" }), ...messageElements, requestState === 'waitingForFirstToken' && React.createElement(Text, { dimColor: true }, "Thinking..."), error && React.createElement(ErrorMessage, { message: error })), pending
+    return React.createElement(Box, { flexDirection: "column", height: "100%" }, React.createElement(Box, { flexGrow: 1, flexDirection: "column" }, displayMsgs.length === 0 && !hasStreaming && React.createElement(Box, { paddingY: 1 }, React.createElement(Text, { color: theme.info, bold: true }, "TriCade v0.4.0"), React.createElement(Text, { dimColor: true }, resume ? "Session: " + (resume.sessionId ?? '(loaded)') + " — Type and Enter. /exit to quit." : "Type and Enter. /exit to quit. Ctrl+C twice.")), resumeMsgs.length > 0 && messages.length === 0 && React.createElement(Box, { paddingY: 0 }, React.createElement(Text, { dimColor: true }, "── Resumed " + resumeMsgs.length + " messages ──")), acpBackend && !bodRelayMode && acp.todos.length > 0 && React.createElement(TodoPanel, { tasks: acp.todos, title: "Plan" }), ...messageElements, requestState === 'waitingForFirstToken' && React.createElement(Text, { dimColor: true }, "Thinking..."), error && React.createElement(ErrorMessage, { message: error })), pending
         ? React.createElement(InteractionPrompt, {
             interaction: pending,
             questionIndex,
@@ -642,5 +671,7 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
         maxContextMessages: 100,
         cronDegraded,
         cronFailures,
+        seatBadge: acpBackend || bodRelayMode ? acp.seatBadge : null,
+        readOnlyFollow: bodRelayMode ? acp.readOnlyFollow : false,
     }));
 }

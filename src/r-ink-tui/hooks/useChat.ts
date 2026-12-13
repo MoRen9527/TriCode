@@ -6,7 +6,7 @@ import { connectAnthropicSSE } from './useAnthropicSSE.js';
 
 const SESSION_ENDPOINT = 'http://localhost:8711/internal/v1/sessions';
 const ENDPOINT = 'http://localhost:8711/v1/messages';
-const DEFAULT_MODEL = 'tmv-deepseek-v4-flash';
+const DEFAULT_MODEL = 'glm-5.3-flash';
 
 export type RequestState = 'idle' | 'waitingForFirstToken' | 'streaming';
 export interface ToolCall { id: string; name: string; arguments: string; status: 'pending' | 'done' | 'blocked'; }
@@ -55,7 +55,7 @@ async function saveSession(sessionId: string | null, messages: Message[], model:
 
     const res = await fetch(SESSION_ENDPOINT, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-internal-token': process.env.TRILC_INTERNAL_TOKEN ?? '' },
       body: JSON.stringify(body),
     });
     const json = await res.json() as { ok: boolean; sessionId?: string };
@@ -288,7 +288,9 @@ export function useChat() {
   // not the default assistant.
   const loadSession = useCallback(async (sid: string): Promise<{ messages: Message[]; sessionId: string; systemPrompt?: string } | null> => {
     try {
-      const res = await fetch(`http://localhost:8711/internal/v1/sessions/${sid}`);
+      const res = await fetch(`http://localhost:8711/internal/v1/sessions/${sid}`, {
+        headers: { 'x-internal-token': process.env.TRILC_INTERNAL_TOKEN ?? '' },
+      });
       const json = await res.json() as { ok: boolean; session?: { id: string; model: string; systemPrompt?: string }; messages?: Array<{ role: string; content: string | null }> };
       if (!json.ok || !json.messages) return null;
       const msgs: Message[] = json.messages
@@ -319,5 +321,5 @@ export function useChat() {
     setModelState(newModel);
   }, []);
 
-  return { messages, send, isLoading: requestState !== 'idle', requestState, error, abort, sessionId: getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel };
+  return { messages, send, isLoading: requestState !== 'idle', requestState, error, abort, sessionId: getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel, setSystemPrompt };
 }

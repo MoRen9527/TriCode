@@ -5,8 +5,8 @@
 // 有段 resume 最新 / 无段 session/new; 卸载 close (P0' 实证 close 后仍 resumable)。
 // 映射逻辑全在 session-mapping.ts 纯函数 —— 本文件只是 React state 绑定壳。
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import { AcpClient, AcpClientError, ACP_METHODS } from '../acp/acp-client.js';
-import type { AcpSessionSummary } from '../acp/acp-client.js';
+import { AcpClient, AcpClientError, ACP_METHODS, ACP_RELAY_QUEUED_UPDATE, newMsgId } from '../acp/acp-client.js';
+import type { AcpTransport, AcpSessionSummary } from '../acp/acp-client.js';
 import { applySessionUpdate, buildPromptBlocks, settleStreaming } from '../acp/session-mapping.js';
 import type { Message } from './useChat.js';
 import type { TodoTask } from '../components/TodoPanel.js';
@@ -35,9 +35,13 @@ export interface AcpSessionApi {
   todos: TodoTask[];
   /** 生命周期相位: booting=initialize/list 中; ready=可 send; closed/failed。 */
   phase: 'idle' | 'booting' | 'ready' | 'failed';
+  /** C7 状态条席位徽标（bodMode='常驻 BOD'·直连形 null）——W1 静态形·租约/席位名 W2 中继接线动态化。 */
+  seatBadge: string | null;
+  /** C9 只读跟随态标示（bodMode W1 形=静态 true 占位——无租约=只读·租约面 W2 接线动态化）。 */
+  readOnlyFollow: boolean;
 }
 
-export function useAcpSession({ enabled }: { enabled: boolean }): AcpSessionApi {
+export function useAcpSession({ enabled, transport, bodMode }: { enabled: boolean; transport?: AcpTransport; bodMode?: boolean }): AcpSessionApi {
   const [messages, setMessages] = useState<Message[]>([]);
   const [requestState, setRequestState] = useState<RequestState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +53,105 @@ export function useAcpSession({ enabled }: { enabled: boolean }): AcpSessionApi 
   const clientRef = useRef<AcpClient | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const doneRef = useRef(false);
+  const needsRebootRef = useRef(false);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+
+  // ── 通知/exit 处理器挂载（boot 与 abort 后 reboot 共用）──
+  const attachClientHandlers = useCallback((client: AcpClient) => {
+    client.onNotification(({ update }) => {
+      // C9 入队回执（W1 fixture 判别形·中继 W2 发此判别）：「排队中·前面 N 件」（E2 ≤5s 渲染面）。
+      if (update.sessionUpdate === ACP_RELAY_QUEUED_UPDATE) {
+        setMessages((prev) => [...prev, { role: 'assistant', content: `—— 排队中（前面 ${String(update.position ?? 0)} 件）`, isStreaming: false }]);
+        return;
+      }
+      setMessages((prev) => {
+        const res = applySessionUpdate(prev, update as never);
+        if (res.inputTokens !== null) setInputTokens(res.inputTokens);
+        if (res.outputTokens !== null) setOutputTokens(res.outputTokens);
+        // C7: bodMode=TodoPanel 隐藏形（ACP 缺失展示面在 BOD 侧缺失属预期差异·UX1/UX2 豁免形）
+        if (res.todos.length > 0 && !bodMode) setTodos(res.todos);
+        return res.messages;
+      });
+    });
+    client.onExit((code) => {
+      setError((prev) => prev ?? `dsh process exited (code=${code})`);
+      setPhase('failed');
+      setRequestState('idle');
+    });
+  }, []);
+
+  // ── boot 链（mount 与 abort 后 reboot 共用·C1 勘正形）──
+  const bootSession = useCallback(async (client: AcpClient): Promise<boolean> => {
+    // 返回 true=ready·false=失败（错误面已设）。resume 最新=「打开就聊」形
+    // （直连形合法；--bod 中继面不 spawn 本地 dsh——C4 负路径在 TriRLC cli 断言层）。
+    // 实例一致性缝：每 await 后 clientRef.current!==client（unmount/换实例）即中止零 setState。
+    const stale = () => clientRef.current !== client;
+    // ── bodMode（--bod 中继面·W1-3）boot 链：C5 backfill→渲染→subscribe live ──
+    // 零 list/resume（中继面单会话·中继持会话态·禁种子 resume 语义=设计卷 §三/J9 裁②）。
+    if (bodMode) {
+      try {
+        client.start();
+        await client.initialize({ protocolVersion: 1, clientInfo: CLIENT_INFO });
+        if (stale()) return false;
+        const backfill = await client.backfillTurns().catch(() => ({ turns: [] as import('../acp/acp-client.js').AcpBackfillTurn[] }));
+        if (stale()) return false;
+        setMessages(backfill.turns.map((t) => ({
+          role: t.role === 'user' ? 'user' as const : 'assistant' as const,
+          // M-7 重投标记随行渲染（requeue 面·与 F-N2 去重区分）
+          content: t.text + (t.interruptedRetry ? '（重投·上次被打断后重入队）' : ''),
+          isStreaming: false,
+        })));
+        await client.subscribeLive();
+        if (stale()) return false;
+        sessionIdRef.current = 'bod-relay';
+        setSessionId('bod-relay');
+        setRequestState('idle');
+        setPhase('ready');
+        return true;
+      } catch (err) {
+        if (stale()) return false;
+        const e = err as AcpClientError;
+        setError(e.stderrTail ? `${e.message} :: ${e.stderrTail.slice(-400)}` : e.message);
+        setPhase('failed');
+        setRequestState('idle');
+        return false;
+      }
+    }
+    try {
+      client.start();
+      await client.initialize({ protocolVersion: 1, clientInfo: CLIENT_INFO });
+      if (stale()) return false;
+      const cwd = process.cwd();
+      const list = await client.listSessions(cwd).catch((): { sessions?: AcpSessionSummary[] } => ({ sessions: [] }));
+      if (stale()) return false;
+      const sessions = [...(list.sessions ?? [])].sort((a, b) =>
+        String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')),
+      );
+      let sid: string | null = null;
+      if (sessions.length > 0 && sessions[0]!.sessionId) {
+        const resumed = await client.resumeSession(sessions[0]!.sessionId, cwd);
+        sid = resumed.sessionId ?? sessions[0]!.sessionId;
+      } else {
+        const created = await client.newSession(cwd);
+        sid = created.sessionId ?? null;
+      }
+      if (stale()) return false;
+      if (!sid) throw new AcpClientError('no sessionId from session/new', 'protocol');
+      sessionIdRef.current = sid;
+      setSessionId(sid);
+      setRequestState('idle');
+      setPhase('ready');
+      return true;
+    } catch (err) {
+      if (stale()) return false;
+      const e = err as AcpClientError;
+      setError(e.stderrTail ? `${e.message} :: ${e.stderrTail.slice(-400)}` : e.message);
+      setPhase('failed');
+      setRequestState('idle');
+      return false;
+    }
+  }, []);
 
   // ── 生命周期: mount 启动 / unmount close ──
   useEffect(() => {
@@ -60,80 +161,48 @@ export function useAcpSession({ enabled }: { enabled: boolean }): AcpSessionApi 
     // 观察需要时临时注入 debug 收集器, 只记 method/sessionId/update 类型。
     const client = new AcpClient({});
     clientRef.current = client;
+    attachClientHandlers(client);
 
-    client.onNotification(({ update }) => {
-      setMessages((prev) => {
-        const res = applySessionUpdate(prev, update as never);
-        if (res.inputTokens !== null) setInputTokens(res.inputTokens);
-        if (res.outputTokens !== null) setOutputTokens(res.outputTokens);
-        if (res.todos.length > 0) setTodos(res.todos);
-        return res.messages;
-      });
-    });
-    client.onExit((code) => {
-      setError((prev) => prev ?? `dsh process exited (code=${code})`);
-      setPhase('failed');
-      setRequestState('idle');
-    });
-
-    let cancelled = false;
-    (async () => {
-      try {
-        client.start();
-        await client.initialize({ protocolVersion: 1, clientInfo: CLIENT_INFO });
-        const cwd = process.cwd();
-        const list = await client.listSessions(cwd).catch((): { sessions?: AcpSessionSummary[] } => ({ sessions: [] }));
-        if (cancelled) return;
-        const sessions = [...(list.sessions ?? [])].sort((a, b) =>
-          String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')),
-        );
-        let sid: string | null = null;
-        if (sessions.length > 0 && sessions[0]!.sessionId) {
-          // 有段 resume 最新 (「打开就聊」)。
-          const resumed = await client.resumeSession(sessions[0]!.sessionId, cwd);
-          sid = resumed.sessionId ?? sessions[0]!.sessionId;
-        } else {
-          const created = await client.newSession(cwd);
-          sid = created.sessionId ?? null;
-        }
-        if (cancelled) return;
-        if (!sid) throw new AcpClientError('no sessionId from session/new', 'protocol');
-        sessionIdRef.current = sid;
-        setSessionId(sid);
-        setRequestState('idle');
-        setPhase('ready');
-      } catch (err) {
-        if (cancelled) return;
-        const e = err as AcpClientError;
-        setError(e.stderrTail ? `${e.message} :: ${e.stderrTail.slice(-400)}` : e.message);
-        setPhase('failed');
-        setRequestState('idle');
-      }
-    })();
+    void bootSession(client);
 
     return () => {
-      cancelled = true;
       const sid = sessionIdRef.current;
       const c = clientRef.current;
       clientRef.current = null;
       if (c) {
         // 裁决③: 正常退出 close (释放运行态不删历史) 后收进程。
+        // bootSession 进行中 unmount 竞态=实例一致性缝收口（stale 检查零 setState）。
         const closeChain = (sid ? c.closeSession(sid) : Promise.resolve()).then(() => c.dispose());
         closeChain.catch(() => c.dispose());
       }
     };
-  }, [enabled]);
+  }, [enabled, attachClientHandlers, bootSession]);
 
-  const send = useCallback((text: string) => {
-    const client = clientRef.current;
-    if (!text.trim() || requestState !== 'idle') return;
-    if (!client || !sessionIdRef.current || phase !== 'ready') {
-      setError((prev) => prev ?? 'ACP session not ready');
-      return;
-    }
-    doneRef.current = false;
-    setError(null);
-    const sid = sessionIdRef.current;
+  // prompt 派发面（send 主体与 reboot 链共用·settlement=stopReason 无 idle 猜测）。
+  const dispatchRelayPrompt = useCallback((client: AcpClient, sid: string, text: string, msgId: string, interruptedRetry: boolean) => {
+    setMessages((prev) => [
+      ...prev,
+      { role: 'user', content: text, isStreaming: false },
+      { role: 'assistant', content: '', isStreaming: true, toolCalls: [], blocks: [] },
+    ]);
+    setRequestState('waitingForFirstToken');
+    client
+      .relayPrompt(sid, buildPromptBlocks(text), msgId, interruptedRetry)
+      .then(() => {
+        if (doneRef.current) return;
+        doneRef.current = true;
+        setRequestState('idle');
+        setMessages((prev) => settleStreaming(prev));
+      })
+      .catch((err: AcpClientError) => {
+        if (doneRef.current) return;
+        doneRef.current = true;
+        setRequestState('idle');
+        setError(err.stderrTail ? `${err.message} :: ${err.stderrTail.slice(-400)}` : err.message);
+        setMessages((prev) => settleStreaming(prev, { errorText: err.message }));
+      });
+  }, []);
+  const dispatchPrompt = useCallback((client: AcpClient, sid: string, text: string) => {
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: text, isStreaming: false },
@@ -156,14 +225,63 @@ export function useAcpSession({ enabled }: { enabled: boolean }): AcpSessionApi 
         setError(err.stderrTail ? `${err.message} :: ${err.stderrTail.slice(-400)}` : err.message);
         setMessages((prev) => settleStreaming(prev, { errorText: err.message }));
       });
-  }, [requestState, phase]);
+  }, []);
+
+  const send = useCallback((text: string) => {
+    let client = clientRef.current;
+    if (!text.trim() || requestState !== 'idle') return;
+    if (!client || phase !== 'ready') {
+      setError((prev) => prev ?? 'ACP session not ready');
+      return;
+    }
+    doneRef.current = false;
+    setError(null);
+    // C1 勘正形 reboot 链：abort 进程终止后（needsReboot）下一条 send 透明重启
+    // （新 client 实例·boot→resume 续接·会话段 dsh 侧 persist 不丢）。
+    if (needsRebootRef.current) {
+      needsRebootRef.current = false;
+      setPhase('booting');
+      const fresh = new AcpClient({});
+      clientRef.current = fresh;
+      attachClientHandlers(fresh);
+      void (async () => {
+        const ok = await bootSession(fresh);
+        if (!ok || clientRef.current !== fresh) return;
+        const sid = sessionIdRef.current;
+        if (!sid) return;
+        dispatchPrompt(fresh, sid, text);
+      })();
+      return;
+    }
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    // M-7: bodMode=relayPrompt（msg_id 客户端生成·中继不重造·重投带标记面 W2）
+    if (bodMode) {
+      dispatchRelayPrompt(client, sid, text, newMsgId(), false);
+      return;
+    }
+    dispatchPrompt(client, sid, text);
+  }, [requestState, phase, attachClientHandlers, bootSession, dispatchPrompt, dispatchRelayPrompt, bodMode]);
 
   const abort = useCallback(() => {
-    // 段 1 形: 本地置 idle + settle; 进程不杀 (prompt 硬超时兜底)。
-    // 段 2 候窗: 对 ACP cancel 通知机制 (session/cancel)。
+    // C1 勘正形（M-1 终形 §二 3·W0-1 契约套③实锚 dsh session/cancel -32601 零支持）:
+    // abort=进程级终止（AcpClient.abortSession）—— 零协议 cancel 请求发送。
+    // exit 事件=ack 等价 —— resolve 才置 idle（「收到 ack 才置 idle」保留）。
+    // 流面即时 settle（终止后零新 update）+system 标记（W1-3 续跑标记渲染面）。
+    // 中继场景（--bod·W1-3）: 打断经中继队列面排（同 msg_id 重入队·M-7）—— 客户端面语义同本形。
+    const client = clientRef.current;
     doneRef.current = true;
-    setRequestState('idle');
     setMessages((prev) => settleStreaming(prev));
+    setMessages((prev) => [...prev, { role: 'assistant', content: '—— 已打断（turn 终止·下一条消息自动续接会话）', isStreaming: false }]);
+    if (client && client.running) {
+      client.abortSession().then(() => {
+        needsRebootRef.current = true;
+        setRequestState('idle');
+        setPhase('idle');
+      });
+    } else {
+      setRequestState('idle');
+    }
   }, []);
 
   // ── useChat 形补齐 (ACP 面语义化 no-op / 轻实现) ──
@@ -181,7 +299,9 @@ export function useAcpSession({ enabled }: { enabled: boolean }): AcpSessionApi 
     messages, send, isLoading: requestState !== 'idle', requestState, error, abort,
     sessionId: getSessionId, loadSession, clearMessages, addSystemMessage,
     inputTokens, outputTokens, model: 'acp', setModel, todos, phase,
-  }), [messages, send, requestState, error, abort, getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, setModel, todos, phase]);
+    seatBadge: bodMode ? '常驻 BOD' : null,
+    readOnlyFollow: Boolean(bodMode),
+  }), [messages, send, requestState, error, abort, getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, setModel, todos, phase, bodMode]);
 }
 
 // ACP_METHODS 引用保持 (re-export 面: 段 2 联调时 hook 级调用免再 import)。
