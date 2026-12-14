@@ -127,7 +127,11 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
     );
     const acp = useAcpSession({ enabled: acpBackend || bodRelayMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : {}) });
     const daemonChat = useChat();
-    const active = acpBackend ? acp : daemonChat;
+    // B10-③②（TOS 统一 TUI 部署实锚 2026-12-14）：bod 模式消息主链须走 acp（WS relay 面·
+    // W1-3 设计原义/--bod 零本地 daemon 依赖 C4 生产红线）——旧形 active 只认 acpBackend，
+    // bodRelayMode 漏入→send 走 useChat 打本地 daemon 8711→401 确定性实锚（TOS 8711=keeper
+    // 反向腿 P0 门拒）。useAcpSession bodMode send=dispatchRelayPrompt 链已备·此处接线补全。
+    const active = (acpBackend || bodRelayMode) ? acp : daemonChat;
     const { messages, send, isLoading, requestState, error, abort, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel } = active;
     const theme = useTheme();
     const [verbose, setVerbose] = useState(false);
