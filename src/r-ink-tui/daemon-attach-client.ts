@@ -8,9 +8,18 @@ export interface DaemonAttachOptions {
 }
 
 export type AttachOrigin = 'daemon' | 'tui' | 'system';
+/** 中间过程态载荷（B10 四点修②·daemon SeatProgressInfo 透传形）。 */
+export interface AttachProgressInfo {
+  kind: 'text_delta' | 'tool_call' | 'tool_result';
+  delta?: string;
+  name?: string;
+  summary?: string;
+  isError?: boolean;
+  turn?: number;
+}
 export interface DaemonAttachMessage {
   id: string;
-  type: 'message' | 'session' | 'turn_end' | 'error';
+  type: 'message' | 'session' | 'turn_end' | 'error' | 'progress';
   seat: string;
   at: string;
   origin: AttachOrigin;
@@ -21,6 +30,8 @@ export interface DaemonAttachMessage {
   turnId?: string;
   ok?: boolean;
   error?: string;
+  /** type='progress' 时的中间过程载荷（瞬态·不进历史不回放）。 */
+  progress?: AttachProgressInfo;
 }
 
 export interface DaemonAttachAttached {
@@ -36,7 +47,7 @@ export function parseDaemonAttachFrame(data: unknown): DaemonAttachMessage | Dae
   try {
     const value = JSON.parse(data) as { type?: unknown };
     return value && (value.type === 'attached' || value.type === 'message' || value.type === 'session'
-      || value.type === 'turn_end' || value.type === 'error')
+      || value.type === 'turn_end' || value.type === 'error' || value.type === 'progress')
       ? value as DaemonAttachMessage | DaemonAttachAttached
       : null;
   } catch {
