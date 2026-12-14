@@ -159,7 +159,10 @@ export function useAcpSession({ enabled, transport, bodMode }: { enabled: boolea
     setPhase('booting');
     // D-46: 生产面 debug 静默 (TUI patchConsole=false, console 会污染画面);
     // 观察需要时临时注入 debug 收集器, 只记 method/sessionId/update 类型。
-    const client = new AcpClient({});
+    // B10-③②（TOS 统一 TUI 部署实锚 2026-12-14）：注入 transport 必须达 AcpClient——
+    // 旧形 new AcpClient({}) 丢 transport→恒 stdio 分支 spawn 本地 dsh（TOS ENOENT 实锚/
+    // CEO 本机有 dsh 掩盖=直连本地 dsh 违 C4 红线）——W1-3 C3 传输层注入形在此断链。
+    const client = transport ? new AcpClient({ transport }) : new AcpClient({});
     clientRef.current = client;
     attachClientHandlers(client);
 
