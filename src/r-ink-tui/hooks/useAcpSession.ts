@@ -7,7 +7,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { AcpClient, AcpClientError, ACP_METHODS, ACP_RELAY_QUEUED_UPDATE, newMsgId } from '../acp/acp-client.js';
 import type { AcpTransport, AcpSessionSummary } from '../acp/acp-client.js';
-import { applySessionUpdate, buildPromptBlocks, settleStreaming } from '../acp/session-mapping.js';
+import { applySessionUpdate, buildPromptBlocks, normalizeRelayDshUpdate, settleStreaming } from '../acp/session-mapping.js';
 import type { Message } from './useChat.js';
 import type { TodoTask } from '../components/TodoPanel.js';
 import type { RequestState } from './useChat.js';
@@ -66,7 +66,16 @@ export function useAcpSession({ enabled, transport, bodMode }: { enabled: boolea
         return;
       }
       setMessages((prev) => {
-        const res = applySessionUpdate(prev, update as never);
+        // B10 --bod：relay 现役扇出=dsh headless 原始 type:text/thinking/final；
+        // 归一为 ACP update 后再走共用 reducer。final 仅在无 text 流时兜底，防双写。
+        const streaming = bodMode
+          ? [...prev].reverse().find((m) => m.role === 'assistant' && m.isStreaming)
+          : undefined;
+        const normalized = bodMode
+          ? normalizeRelayDshUpdate(update, Boolean(streaming?.content))
+          : update;
+        if (!normalized) return prev;
+        const res = applySessionUpdate(prev, normalized as never);
         if (res.inputTokens !== null) setInputTokens(res.inputTokens);
         if (res.outputTokens !== null) setOutputTokens(res.outputTokens);
         // C7: bodMode=TodoPanel 隐藏形（ACP 缺失展示面在 BOD 侧缺失属预期差异·UX1/UX2 豁免形）

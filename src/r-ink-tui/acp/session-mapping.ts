@@ -38,6 +38,29 @@ export interface ApplyUpdateResult {
   applied: boolean;
 }
 
+/** B10 --bod 适配：relay 扇出的 dsh headless 原始事件 → ACP session/update。
+ * type:text=流式正文；type:thinking=思考；type:final 仅在前面无 text 流时作兜底，
+ * 有流则忽略 final 防同文双写。其余事件原样透传（现有未知判别忽略语义不变）。
+ * 普通 ACP 后端不调用本适配，帧契约零变。
+ */
+export function normalizeRelayDshUpdate(
+  update: Record<string, unknown>,
+  hasStreamedText: boolean,
+): Record<string, unknown> | null {
+  const text = typeof update.text === 'string' ? update.text : '';
+  if (update.type === 'text') {
+    return { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } };
+  }
+  if (update.type === 'thinking') {
+    return { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } };
+  }
+  if (update.type === 'final') {
+    if (hasStreamedText) return null;
+    return { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } };
+  }
+  return update;
+}
+
 /** ACP tool_call_update.status → ContentBlock.toolStatus。 */
 function mapToolStatus(status: string | undefined): 'pending' | 'done' | 'error' | null {
   switch (status) {

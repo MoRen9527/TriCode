@@ -88,6 +88,23 @@ test('C3/B1 门注入点: token 注入=连接即发首帧 auth·无 token=零 au
   });
 });
 
+test('C3 CONNECTING 缓冲: open 前 initialize 排队→open 后 auth 首帧+请求依序 flush', async () => {
+  await withMockWebSocket(async (getWs) => {
+    const client = new AcpClient({ transport: new WebSocketTransport('ws://fixture', 'tok-connecting') });
+    client.start();
+    const ws = getWs();
+    const p = client.initialize({ protocolVersion: 1, clientInfo: { name: 'fixture', version: '1' } });
+    assert.equal(ws.sent.length, 0, 'CONNECTING 帧只入客户端缓冲·未提前写 socket');
+    ws.mockOpen();
+    assert.equal(ws.sent.length, 2, 'open 后 flush auth+initialize·不抛 transport not running');
+    assert.deepEqual(JSON.parse(ws.sent[0]!.trim()), { type: 'auth', token: 'tok-connecting' }, 'auth 保持首帧');
+    const init = JSON.parse(ws.sent[1]!.trim()) as { id: number; method: string };
+    assert.equal(init.method, ACP_METHODS.initialize, 'initialize 紧随 auth·请求序不变');
+    ws.mockServerLine(JSON.stringify({ jsonrpc: '2.0', id: init.id, result: { protocolVersion: 1 } }) + '\n');
+    assert.deepEqual(await p, { protocolVersion: 1 });
+  });
+});
+
 test('M-7 relayPrompt 帧形: relayMsgId 客户端生成字段+interruptedRetry 标记', async () => {
   await withMockWebSocket(async (getWs) => {
     const client = await startTransportedClient({});

@@ -420,6 +420,10 @@ export class WebSocketTransport implements AcpTransport {
   private ws: WebSocket | null = null;
   private closed = false;
   private lineBuf = '';
+  /** B10-③②（TOS 统一 TUI 实锚 2026-12-14）：CONNECTING 态行缓冲——boot 链 initialize
+   *  在 ws.open 前即 writeLine（AcpClient.request 微任务同步面）→旧形 'transport not
+   *  running' 确定性炸（auth 首帧序仍保：onopen 先 auth 后 flush）。 */
+  private pendingLines: string[] = [];
   constructor(private readonly url: string, private readonly authToken?: string) {}
 
   get running(): boolean {
@@ -440,10 +444,15 @@ export class WebSocketTransport implements AcpTransport {
     this.ws = ws;
     this.closed = false;
     this.lineBuf = '';
+    this.pendingLines = [];
     ws.onopen = () => {
       if (this.authToken) {
         try { ws.send(JSON.stringify({ type: 'auth', token: this.authToken }) + '\n'); } catch { /* close 随附 */ }
       }
+      for (const line of this.pendingLines) {
+        try { ws.send(line); } catch { /* close 随附 */ }
+      }
+      this.pendingLines = [];
     };
     ws.onmessage = (ev: MessageEvent) => {
       const text = typeof ev.data === 'string' ? ev.data : '';
@@ -465,7 +474,15 @@ export class WebSocketTransport implements AcpTransport {
 
   writeLine(line: string): void {
     const ws = this.ws;
-    if (!ws || this.closed || ws.readyState !== 1) {
+    if (!ws || this.closed) {
+      throw new AcpClientError('transport not running', 'exited', this.stderrTail);
+    }
+    if (ws.readyState === 0) {
+      // CONNECTING：缓冲待 onopen flush（auth 首帧序由 onopen 保）
+      this.pendingLines.push(line);
+      return;
+    }
+    if (ws.readyState !== 1) {
       throw new AcpClientError('transport not running', 'exited', this.stderrTail);
     }
     ws.send(line);

@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, AcpClientError, ACP_METHODS } from '../src/r-ink-tui/acp/acp-client.js';
-import { applySessionUpdate, settleStreaming, buildPromptBlocks } from '../src/r-ink-tui/acp/session-mapping.js';
+import { applySessionUpdate, settleStreaming, buildPromptBlocks, normalizeRelayDshUpdate } from '../src/r-ink-tui/acp/session-mapping.js';
 import type { Message } from '../src/r-ink-tui/hooks/useChat.js';
 
 /**
@@ -169,6 +169,26 @@ test('e2e fake event stream: new → message chunks → tool_call → settle (bl
       await client.dispose();
     }
   });
+});
+
+test('B10 --bod relay dsh update 归一: text 渲染+final 去重/final-only 兜底', () => {
+  const base: Message[] = [
+    { role: 'user', content: 'q', isStreaming: false },
+    { role: 'assistant', content: '', isStreaming: true, toolCalls: [], blocks: [] },
+  ];
+  const textUpdate = normalizeRelayDshUpdate({ type: 'text', text: 'TUI-OK' }, false);
+  assert.ok(textUpdate);
+  const streamed = applySessionUpdate(base, textUpdate as never);
+  assert.equal(streamed.messages[1]!.content, 'TUI-OK', 'dsh type:text 转为 ACP agent_message_chunk');
+  assert.equal(normalizeRelayDshUpdate({ type: 'final', text: 'TUI-OK' }, true), null, '已有 text 流时 final 不双写');
+  const finalOnly = normalizeRelayDshUpdate({ type: 'final', text: 'fallback' }, false);
+  assert.ok(finalOnly);
+  assert.equal(applySessionUpdate(base, finalOnly as never).messages[1]!.content, 'fallback', 'final-only 轮仍显示正文');
+  const thought = normalizeRelayDshUpdate({ type: 'thinking', text: 'think' }, false);
+  assert.ok(thought);
+  assert.equal(applySessionUpdate(base, thought as never).messages[1]!.thinking, 'think');
+  const native = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native' } };
+  assert.equal(normalizeRelayDshUpdate(native, false), native, '已有 ACP 判别原样透传');
 });
 
 // ── t3: 硬超时 —— silent 模式 prompt 超时 reject code='timeout' ──
