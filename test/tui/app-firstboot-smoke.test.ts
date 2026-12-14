@@ -19,9 +19,9 @@ function renderElement(el: React.ReactElement): React.ReactElement {
   return React.createElement('div', null, el);
 }
 
-test('UX3 首启链: App createElement 零 throw（daemon/acp/bod 三 backend 形）', () => {
+test('UX3 首启链: App createElement 零 throw（daemon/acp/bod/daemon-attach 四 backend 形）', () => {
   const refs = { current: null } as React.MutableRefObject<(() => void) | null>;
-  for (const backend of ['daemon', 'acp', 'bod'] as const) {
+  for (const backend of ['daemon', 'acp', 'bod', 'daemon-attach'] as const) {
     const el = React.createElement(App, {
       onAbortRef: refs,
       onCtrlCRef: refs,
@@ -29,6 +29,10 @@ test('UX3 首启链: App createElement 零 throw（daemon/acp/bod 三 backend �
       backend,
       onExitRef: refs,
       ...(backend === 'bod' ? { bodRelay: { url: 'ws://127.0.0.1:0/fixture' } } : {}),
+      ...(backend === 'daemon-attach' ? { daemonAttach: {
+        seat: 'r-cos', url: 'ws://127.0.0.1:0/attach', historyUrl: 'http://127.0.0.1:0/history',
+        deliverUrl: 'http://127.0.0.1:0/deliver', token: 'fixture',
+      } } : {}),
     });
     assert.ok(renderElement(el), `backend=${backend} App 树构造零 throw`);
   }

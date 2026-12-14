@@ -10,6 +10,7 @@ import { ThemeProvider } from './design-system/theme.js';
 import { InputPipeline } from './termio/InputPipeline.js';
 import { InputContext } from './termio/InputContext.js';
 import { createStdinShim } from './termio/stdin-shim.js';
+import type { DaemonAttachOptions } from './daemon-attach-client.js';
 
 // ── P10 feature flag ──
 // Set to true to use CC InputPipeline instead of npm ink stdin management.
@@ -25,9 +26,11 @@ export interface TUIResumeOptions {
   // D' 段 1 (架构稿裁决②): 'acp' → useAcpSession (dsh --profile acp 子进程面);
   // 缺省 'daemon' → useChat (8711 Anthropic 面, 现役链路不动)。
   // W1-3 (B10): 'bod' → useAcpSession bodMode (中继 WebSocketTransport·零本地 spawn dsh)。
-  backend?: 'daemon' | 'acp' | 'bod';
+  backend?: 'daemon' | 'acp' | 'bod' | 'daemon-attach';
   /** W1-3: --bod 中继面连接参数（loopback WebSocket·B1 token 门注入点）。 */
   bodRelay?: { url: string; token?: string };
+  /** daemon 常驻席 attach：daemon 唯一会话持有者，TUI 仅渲染/输入。 */
+  daemonAttach?: DaemonAttachOptions;
 }
 
 export async function startTUI(resume?: TUIResumeOptions, onExitRef?: React.MutableRefObject<(() => void) | null>): Promise<{ unmount: () => void; waitUntilExit: () => Promise<void> }> {
@@ -86,7 +89,7 @@ export async function startTUI(resume?: TUIResumeOptions, onExitRef?: React.Muta
     : process.stdin;
 
   const appElement = React.createElement(ThemeProvider, null,
-    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend, onExitRef, bodRelay: resume?.bodRelay })
+    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend, onExitRef, bodRelay: resume?.bodRelay, daemonAttach: resume?.daemonAttach })
   );
 
   // Wrap with InputContext when using CC input pipeline

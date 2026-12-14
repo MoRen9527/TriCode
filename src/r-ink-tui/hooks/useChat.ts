@@ -29,8 +29,13 @@ export interface ContentBlock {
 }
 
 export interface Message {
+  id?: string;
   role: 'user' | 'assistant';
   content: string; // keep for backward compat
+  /** daemon-attach 来源标记：holder/TOS、TUI 自身或席/系统。 */
+  origin?: 'daemon' | 'tui' | 'system';
+  /** 席回复对应的输入来源，供「回 holder / 回我」视觉区分。 */
+  replyTo?: 'daemon' | 'tui';
   blocks?: ContentBlock[]; // NEW: ordered content blocks (REGR-005)
   isStreaming?: boolean;
   toolCalls?: ToolCall[]; // keep for backward compat

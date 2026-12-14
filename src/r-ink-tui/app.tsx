@@ -13,6 +13,7 @@ import stringWidth from 'string-width';
 import { useInput } from './hooks/useTerminalInput.js';
 import { useChat } from './hooks/useChat.js';
 import { useAcpSession } from './hooks/useAcpSession.js';
+import { useDaemonAttach } from './hooks/useDaemonAttach.js';
 import { useCursorInput } from './hooks/useCursorInput.js';
 import { useDoublePress } from './hooks/useDoublePress.js';
 import { usePendingInteraction } from './hooks/usePendingInteraction.js';
@@ -28,9 +29,22 @@ import InteractionPrompt, { PERMISSION_OPTIONS } from './components/InteractionP
 import { useTheme } from './design-system/theme.js';
 import { levenshtein } from './utils/levenshtein.js';
 // ── UserMessage — CC-style ▎ prefix + warning color + indent ──
+// ── origin 视觉标记：attach 中 holder/TUI/席回复必须一眼可分 ──
+export function userOriginLabel(msg): string {
+    if (msg.origin === 'daemon') return '▎ Holder [daemon]';
+    if (msg.origin === 'tui') return '▎ You [tui]';
+    return '▎ You';
+}
+export function assistantOriginLabel(msg): string | null {
+    if (msg.replyTo === 'daemon') return 'Seat · 回 holder';
+    if (msg.replyTo === 'tui') return 'Seat · 回我';
+    if (msg.origin === 'system') return 'Seat · system';
+    return null;
+}
 const UserMessage = React.memo(function UserMessage({ msg }) {
     const theme = useTheme();
-    return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 }, React.createElement(Box, { paddingLeft: 1 }, React.createElement(Text, { color: theme.warning, bold: true }, "▎ You")), React.createElement(Box, { paddingLeft: 2 }, React.createElement(Text, null, msg.content)));
+    const color = msg.origin === 'daemon' ? theme.info : theme.warning;
+    return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 }, React.createElement(Box, { paddingLeft: 1 }, React.createElement(Text, { color, bold: true }, userOriginLabel(msg))), React.createElement(Box, { paddingLeft: 2 }, React.createElement(Text, null, msg.content)));
 });
 // ── ToolResultLine — dim tool output preview ──
 // P2-Batch1-#1: 传递 isToolResult 给 Markdown 启用 diff 渲染
@@ -68,13 +82,18 @@ const ToolResultLine = React.memo(function ToolResultLine({ block }) {
 // ── AssistantMessage — block-level rendering with backward compat ──
 const AssistantMessage = React.memo(function AssistantMessage({ msg, verbose }) {
     const blocks = msg.blocks;
+    const originLabel = assistantOriginLabel(msg);
+    const originElement = originLabel
+        ? React.createElement(Box, { paddingLeft: 1 }, React.createElement(Text, { color: msg.replyTo === 'daemon' ? 'blue' : 'green', bold: true }, originLabel))
+        : null;
     // Backward compat: if no blocks, fall back to content + toolCalls rendering
     if (!blocks || blocks.length === 0) {
-        return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 }, msg.thinking ? React.createElement(ThinkingLine, { content: msg.thinking, collapsed: !verbose }) : null, msg.toolCalls?.map((tc, j) => React.createElement(ToolCallLine, { key: "tc-" + j, name: tc.name, args: tc.arguments ?? '{}',
+        return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 }, originElement, msg.thinking ? React.createElement(ThinkingLine, { content: msg.thinking, collapsed: !verbose }) : null, msg.toolCalls?.map((tc, j) => React.createElement(ToolCallLine, { key: "tc-" + j, name: tc.name, args: tc.arguments ?? '{}',
             status: (tc.status === 'blocked' ? 'error' : tc.status) })), React.createElement(Box, { paddingLeft: 1 }, React.createElement(Markdown, { content: msg.content })));
     }
     // New path: render blocks in order, interleaving text / tool_use / tool_result
     return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 },
+    originElement,
     // thinking block at top (if present)
     msg.thinking ? React.createElement(ThinkingLine, { content: msg.thinking, collapsed: !verbose }) : null, ...blocks.map((block, i) => {
         switch (block.type) {
@@ -100,7 +119,7 @@ function renderMessage(msg, verbose) {
         return React.createElement(UserMessage, { msg });
     return React.createElement(AssistantMessage, { msg, verbose });
 }
-export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef, bodRelay }) {
+export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef, bodRelay, daemonAttach }) {
     // /exit·Ctrl+C 双击退出清屏（CEO 2026-12-12：残帧混屏实锚）——必须定义在
     // App 体内：onExitRef 是 prop，模块级引用=ReferenceError（二次退出报错实锚）。
     // 序列照 reference/claude-code-2.1.88/src/ink/clearTerminal.ts（2J+3J+H）。
@@ -126,12 +145,14 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
       [],
     );
     const acp = useAcpSession({ enabled: acpBackend || bodRelayMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : {}) });
+    const attachBackend = backend === 'daemon-attach';
+    const attachSession = useDaemonAttach({ enabled: attachBackend, attach: daemonAttach });
     const daemonChat = useChat();
     // B10-③②（TOS 统一 TUI 部署实锚 2026-12-14）：bod 模式消息主链须走 acp（WS relay 面·
     // W1-3 设计原义/--bod 零本地 daemon 依赖 C4 生产红线）——旧形 active 只认 acpBackend，
     // bodRelayMode 漏入→send 走 useChat 打本地 daemon 8711→401 确定性实锚（TOS 8711=keeper
     // 反向腿 P0 门拒）。useAcpSession bodMode send=dispatchRelayPrompt 链已备·此处接线补全。
-    const active = (acpBackend || bodRelayMode) ? acp : daemonChat;
+    const active = attachBackend ? attachSession : (acpBackend || bodRelayMode) ? acp : daemonChat;
     const { messages, send, isLoading, requestState, error, abort, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel } = active;
     const theme = useTheme();
     const [verbose, setVerbose] = useState(false);
@@ -655,7 +676,7 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
     // After each render, position the terminal's physical cursor at the input
     // caret so IME composition (CJK input) renders candidates inline.
     //
-    return React.createElement(Box, { flexDirection: "column", height: "100%" }, React.createElement(Box, { flexGrow: 1, flexDirection: "column" }, displayMsgs.length === 0 && !hasStreaming && React.createElement(Box, { paddingY: 1 }, React.createElement(Text, { color: theme.info, bold: true }, "TriCade v0.4.0"), React.createElement(Text, { dimColor: true }, resume ? "Session: " + (resume.sessionId ?? '(loaded)') + " — Type and Enter. /exit to quit." : "Type and Enter. /exit to quit. Ctrl+C twice.")), resumeMsgs.length > 0 && messages.length === 0 && React.createElement(Box, { paddingY: 0 }, React.createElement(Text, { dimColor: true }, "── Resumed " + resumeMsgs.length + " messages ──")), acpBackend && !bodRelayMode && acp.todos.length > 0 && React.createElement(TodoPanel, { tasks: acp.todos, title: "Plan" }), ...messageElements, requestState === 'waitingForFirstToken' && React.createElement(Text, { dimColor: true }, "Thinking..."), error && React.createElement(ErrorMessage, { message: error })), pending
+    return React.createElement(Box, { flexDirection: "column", height: "100%" }, React.createElement(Box, { flexGrow: 1, flexDirection: "column" }, displayMsgs.length === 0 && !hasStreaming && React.createElement(Box, { paddingY: 1 }, React.createElement(Text, { color: theme.info, bold: true }, "TriCade v0.4.0"), React.createElement(Text, { dimColor: true }, resume ? "Session: " + (resume.sessionId ?? '(loaded)') + " — Type and Enter. /exit to quit." : "Type and Enter. /exit to quit. Ctrl+C twice.")), resumeMsgs.length > 0 && messages.length === 0 && React.createElement(Box, { paddingY: 0 }, React.createElement(Text, { dimColor: true }, "── Resumed " + resumeMsgs.length + " messages ──")), acpBackend && !bodRelayMode && acp.todos.length > 0 && React.createElement(TodoPanel, { tasks: acp.todos, title: "Plan" }), ...messageElements, attachBackend && attachSession.remoteBusy && React.createElement(Text, { color: 'yellow' }, 'Holder 在途 · 可输入，将自动排队'), requestState === 'waitingForFirstToken' && React.createElement(Text, { dimColor: true }, "Thinking..."), error && React.createElement(ErrorMessage, { message: error })), pending
         ? React.createElement(InteractionPrompt, {
             interaction: pending,
             questionIndex,
@@ -675,7 +696,7 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
         maxContextMessages: 100,
         cronDegraded,
         cronFailures,
-        seatBadge: acpBackend || bodRelayMode ? acp.seatBadge : null,
+        seatBadge: attachBackend ? attachSession.seatBadge : acpBackend || bodRelayMode ? acp.seatBadge : null,
         readOnlyFollow: bodRelayMode ? acp.readOnlyFollow : false,
     }));
 }
