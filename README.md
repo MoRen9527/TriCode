@@ -1,17 +1,19 @@
 # TriCode
 
-> sourceOfTruth: repo-readme · lastSyncedAt: 2026-12-16T06:12:13Z（date 现查原值）
+> sourceOfTruth: repo-readme · lastSyncedAt: 2026-12-16T21:18:13Z（date 现查原值）
 
 ## 模块定位
 
 TriCode 是 TriMetaverse 模块族的**共享代码运行时与编排底座**（npm 包名 `@trimetaverse/tricode`）——R 面本地域（TriRLC·8711）与 M 面本地域（TriMLC·8713）两个 daemon 的公共依赖层：模型 CLI 入口（trimodel-cli）、终端 UI 面（r-ink-tui）、路由与适配器、知识注入器、核心门（CORE_VERSION）都住在这里。
+
+> **bridge 定位注记（CEO 2026-12-16 22:08:46 令·防实勘误会）**：本仓早期「胶水层」原始意图（各面 ad-hoc 连接脚本拼装）已由 **bridge 体系替代**——现役连接/桥接语义以 TriCompany OS relay 面（`TriCompany/src/os/relay/`）与 bridge 管线为准；实勘本仓时勿把历史胶水面当现役连接正身引用。
 
 - 包导出三口：`.`（根运行时）·`./trimodel-cli`（模型 CLI，daemon mc 链依赖此口）·`./r-ink-tui/*`（TUI 面）——全部指向 `dist/`（构建产物，src 改后必须 `npm run build`）。
 - **CORE_VERSION 门 = 0.2.1-wave3**：CORE-SPLIT 治理条款锚（`docs/registry/`），core 域演化禁入、CORE_VERSION 升格变更唯一合法门（CEO 批·双签制）。
 
 ## 目录结构
 
-```
+```text
 TriCode/
 ├── src/
 │   ├── trimodel-cli/     # 模型 CLI（daemon 依赖入口·含 commands/env/adapters）
@@ -43,7 +45,7 @@ npm test           # 测试
 
 本仓**不单独部署**——消费方全部经 node_modules junction 指入：
 
-```
+```text
 TriRLC（R 面本地域·8711）──┐
                            ├── node_modules/@trimetaverse/tricode ──junction──▶ TriCode（本仓）
 TriMLC（M 面本地域·8713）──┘
