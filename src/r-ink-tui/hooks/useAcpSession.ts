@@ -24,6 +24,8 @@ export interface AcpSessionApi {
   abort: () => void;
   sessionId: () => string | null;
   loadSession: (sid: string) => Promise<{ messages: Message[]; sessionId: string } | null>;
+  /** TUI 先行接通: 会话列表（acp-ssh 面 host 侧 session/list·②面手动切换用）。 */
+  listSessions: () => Promise<Array<{ sessionId: string; cwd?: string; createdAt?: number }>>;
   clearMessages: () => void;
   addSystemMessage: (content: string) => void;
   inputTokens: number;
@@ -299,7 +301,29 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   }, []);
 
   // ── useChat 形补齐 (ACP 面语义化 no-op / 轻实现) ──
-  const loadSession = useCallback(async (_sid: string) => null, []); // 生命周期自管 (list→resume)
+  // ── ②面手动切换（CEO 口谕·f1f591b 后续小件）: loadSession 实装+listSessions 出 ──
+  // 旧形零实现占位（_sid 忽略→null）=TUI 切换面真身零+「没接上」体感双根因同形实锚。
+  const loadSession = useCallback(async (sid: string) => {
+    const client = clientRef.current;
+    if (!client) return null;
+    const cwd = cwdOverride ?? process.cwd();
+    // 同 serve 进程 sessionResume 帧切（re-derivation 重建会话态·零旧退新起）——限本席
+    // 会话族（per-seat 边界=serve 进程/profile 层·跨席=新连接新 serve 规范形·架构边界定谳）。
+    const resumed = await client.resumeSession(sid, cwd);
+    const newSid = resumed.sessionId ?? sid;
+    sessionIdRef.current = newSid;
+    setSessionId(newSid);
+    // resume 接上=新轮续面；聊天区历史行渲染=③薄层候面（display-history 待命·如实注零伪造）
+    setMessages([]);
+    return { messages: [] as Message[], sessionId: newSid };
+  }, [cwdOverride]);
+  const listSessions = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return [];
+    const cwd = cwdOverride ?? process.cwd();
+    const list = await client.listSessions(cwd).catch(() => ({ sessions: [] }));
+    return list.sessions ?? [];
+  }, [cwdOverride]);
   const clearMessages = useCallback(() => {
     setMessages([]); setTodos([]);
   }, []);
@@ -311,7 +335,7 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
 
   return useMemo(() => ({
     messages, send, isLoading: requestState !== 'idle', requestState, error, abort,
-    sessionId: getSessionId, loadSession, clearMessages, addSystemMessage,
+    sessionId: getSessionId, loadSession, listSessions, clearMessages, addSystemMessage,
     inputTokens, outputTokens, model: 'acp', setModel, todos, phase,
     seatBadge: bodMode ? '常驻 BOD' : null,
     readOnlyFollow: Boolean(bodMode),

@@ -268,6 +268,20 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
     }, [messages.length, isLoading, clearMessages, addSystemMessage]);
     const COMMANDS = {
         '/exit': { desc: 'Exit TriCade', handler: () => { exitClean(); return ''; } },
+        '/session': { desc: 'List sessions, or switch: /session <sessionId> (acp-ssh face, same-serve resume)', handler: async (args) => {
+                // ②面手动切换（CEO 口谕·小件快修形）: 无参=列出本席会话族（host 侧 session/list·
+                // createdAt 面=patch 后判据面）；有参=同 serve sessionResume 帧切（限本席族·
+                // per-seat 边界照守——跨席=新 serve 形）。切后新轮续（历史渲染=③薄层候面如实注）。
+                if (backend !== 'acp' && backend !== 'acp-ssh') { return '[/session] 仅 acp/acp-ssh 面可用（daemon 面会话=daemon 自管）。'; }
+                if (!args.trim()) {
+                    const list = await acp.listSessions();
+                    if (list.length === 0) return '[/session] 无会话（新对话直接输入即建）。';
+                    const lines = list.map((s, i) => `  ${i + 1}. ${s.sessionId}${s.cwd ? `  cwd=${s.cwd}` : ''}${s.createdAt !== undefined ? `  ts=${new Date(s.createdAt).toISOString()}` : ''}`);
+                    return `[/session] 本席会话族 ${list.length} 个（切换: /session <sessionId 全形>）:\n` + lines.join('\n');
+                }
+                const r = await acp.loadSession(args.trim());
+                return r ? `[acp] 已切换会话: ${r.sessionId}（新轮=上下文续·历史渲染候③薄层面）` : '[/session] 切换失败（client 未就绪）。';
+            } },
         '/init': { desc: 'Analyze project & generate CLAUDE.md (AI-driven; "/init local" = offline)', handler: async (args) => {
                 // CC-fidelity P4: /init delegates to the AI — it explores the codebase
                 // with Read/Glob, optionally clarifies priorities via ask_user_question,
