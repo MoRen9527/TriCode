@@ -117,7 +117,9 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
       });
     });
     client.onExit((code) => {
-      setError((prev) => prev ?? `dsh process exited (code=${code})`);
+      // 诊断面: stderrTail 拼面（255 族 ssh 面/远端 serve 面 stderr 诊断——零内容面·协议级摘要）
+      const tail = client.stderrTailContent ?? '';
+      setError((prev) => prev ?? `dsh process exited (code=${code})${tail ? ' :: ' + tail.slice(-300) : ''}`);
       setHistoryLoading(false); // 进程死=加载中断（failed 态非加载态）
       setPhase('failed');
       setRequestState('idle');
@@ -184,8 +186,18 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
       );
       let sid: string | null = null;
       if (sessions.length > 0 && sessions[0]!.sessionId) {
-        const resumed = await client.resumeSession(sessions[0]!.sessionId, cwd);
-        sid = resumed.sessionId ?? sessions[0]!.sessionId;
+        try {
+          const resumed = await client.resumeSession(sessions[0]!.sessionId, cwd);
+          sid = resumed.sessionId ?? sessions[0]!.sessionId;
+        } catch {
+          // 2026-12-19 勘修·-32603 根因族: resume 失败（already owned/跨席抢窗——
+          // session.v4 桶 cwd 维度零 profile 键·多客户端窗 owner 冲突面实锚——
+          // python 四段序 drive 面 resume 面 prompt 面全绿=TUI 码面零缺陷面定谳）→
+          // 降级 new 新会话接上（dispatch-bridge 直 new 勘正同根因族——历史面零（降级
+          // 如实·零伪造）——owner 冲突误导 Error 面消）。
+          const created = await client.newSession(cwd);
+          sid = created.sessionId ?? null;
+        }
       } else {
         const created = await client.newSession(cwd);
         sid = created.sessionId ?? null;
@@ -220,7 +232,9 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
     // B10-③②（TOS 统一 TUI 部署实锚 2026-12-14）：注入 transport 必须达 AcpClient——
     // 旧形 new AcpClient({}) 丢 transport→恒 stdio 分支 spawn 本地 dsh（TOS ENOENT 实锚/
     // CEO 本机有 dsh 掩盖=直连本地 dsh 违 C4 红线）——W1-3 C3 传输层注入形在此断链。
-    const client = transport ? new AcpClient({ transport }) : new AcpClient({});
+    const debugOn = process.env.TUI_ACP_DEBUG === '1';
+    const debugSink = debugOn ? (line: string) => console.error('[acp-dbg] ' + line) : undefined;
+    const client = transport ? new AcpClient({ transport, debug: debugSink }) : new AcpClient({ debug: debugSink });
     clientRef.current = client;
     attachClientHandlers(client);
 
