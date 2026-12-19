@@ -26,9 +26,11 @@ export interface TUIResumeOptions {
   // D' 段 1 (架构稿裁决②): 'acp' → useAcpSession (dsh --profile acp 子进程面);
   // 缺省 'daemon' → useChat (8711 Anthropic 面, 现役链路不动)。
   // W1-3 (B10): 'bod' → useAcpSession bodMode (中继 WebSocketTransport·零本地 spawn dsh)。
-  backend?: 'daemon' | 'acp' | 'bod' | 'daemon-attach';
+  backend?: 'daemon' | 'acp' | 'bod' | 'daemon-attach' | 'acp-ssh';
   /** W1-3: --bod 中继面连接参数（loopback WebSocket·B1 token 门注入点）。 */
   bodRelay?: { url: string; token?: string };
+  /** TUI 先行接通（CEO mid-turn 令）: acp-ssh 面 ssh 直跑传输参数（host/seat 形）。 */
+  acpSsh?: import('./acp/ssh-transport.js').SshTransportOptions;
   /** daemon 常驻席 attach：daemon 唯一会话持有者，TUI 仅渲染/输入。 */
   daemonAttach?: DaemonAttachOptions;
 }
@@ -89,7 +91,7 @@ export async function startTUI(resume?: TUIResumeOptions, onExitRef?: React.Muta
     : process.stdin;
 
   const appElement = React.createElement(ThemeProvider, null,
-    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend, onExitRef, bodRelay: resume?.bodRelay, daemonAttach: resume?.daemonAttach })
+    React.createElement(App, { onAbortRef: abortRef, onCtrlCRef: ctrlCRef, resume, backend: resume?.backend, onExitRef, bodRelay: resume?.bodRelay, daemonAttach: resume?.daemonAttach, acpSsh: resume?.acpSsh })
   );
 
   // Wrap with InputContext when using CC input pipeline

@@ -8,6 +8,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Box, Text } from './fork.js';
 import { WebSocketTransport } from './acp/acp-client.js';
+import { SshTransport } from './acp/ssh-transport.js';
 import stringWidth from 'string-width';
 // P10: CC terminal input layer replaces npm ink useInput
 import { useInput } from './hooks/useTerminalInput.js';
@@ -119,7 +120,7 @@ function renderMessage(msg, verbose) {
         return React.createElement(UserMessage, { msg });
     return React.createElement(AssistantMessage, { msg, verbose });
 }
-export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef, bodRelay, daemonAttach }) {
+export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef, bodRelay, daemonAttach, acpSsh }) {
     // /exit·Ctrl+C 双击退出清屏（CEO 2026-12-12：残帧混屏实锚）——必须定义在
     // App 体内：onExitRef 是 prop，模块级引用=ReferenceError（二次退出报错实锚）。
     // 序列照 reference/claude-code-2.1.88/src/ink/clearTerminal.ts（2J+3J+H）。
@@ -138,13 +139,19 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
     const acpBackend = backend === 'acp';
     // ── C4/W1-3: --bod 中继面（socket 传输·WebSocketTransport 注入·C3/B10-2 裁①）──
     const bodRelayMode = backend === 'bod';
-    // transport mount 一次构造（渲染体零 new——WebSocket 连接生命周期=组件生命周期）
+    // ── TUI 先行接通（CEO mid-turn 令）: acp-ssh 面（ssh 直跑传输·SshTransport 注入·C3 同族）──
+    const acpSshMode = backend === 'acp-ssh';
     const bodTransport = useMemo(
       () => (bodRelayMode && bodRelay ? new WebSocketTransport(bodRelay.url, bodRelay.token) : undefined),
       // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次形（url/token 由 cli 层定·重连=W2 面）
       [],
     );
-    const acp = useAcpSession({ enabled: acpBackend || bodRelayMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : {}) });
+    const sshTransport = useMemo(
+      () => (acpSshMode && acpSsh ? new SshTransport(acpSsh) : undefined),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次形（host/seat 由 cli 层定）
+      [],
+    );
+    const acp = useAcpSession({ enabled: acpBackend || bodRelayMode || acpSshMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : { ...(acpSshMode && sshTransport ? { transport: sshTransport } : {}) }) });
     const attachBackend = backend === 'daemon-attach';
     const attachSession = useDaemonAttach({ enabled: attachBackend, attach: daemonAttach });
     const daemonChat = useChat();
@@ -152,7 +159,7 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
     // W1-3 设计原义/--bod 零本地 daemon 依赖 C4 生产红线）——旧形 active 只认 acpBackend，
     // bodRelayMode 漏入→send 走 useChat 打本地 daemon 8711→401 确定性实锚（TOS 8711=keeper
     // 反向腿 P0 门拒）。useAcpSession bodMode send=dispatchRelayPrompt 链已备·此处接线补全。
-    const active = attachBackend ? attachSession : (acpBackend || bodRelayMode) ? acp : daemonChat;
+    const active = attachBackend ? attachSession : (acpBackend || bodRelayMode || acpSshMode) ? acp : daemonChat;
     const { messages, send, isLoading, requestState, error, abort, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, model, setModel } = active;
     const theme = useTheme();
     const [verbose, setVerbose] = useState(false);
