@@ -80,16 +80,12 @@ async function main(): Promise<number> {
   try {
     client.start();
     await client.initialize({ protocolVersion: 1, clientInfo: { name: 'tcos-dispatch-bridge', version: '1.0.0' } });
-    const list = await client.listSessions(args.cwd).catch((): { sessions?: Array<{ sessionId?: string }> } => ({ sessions: [] }));
-    const sessions = [...(list.sessions ?? [])];
-    let sid: string | null = null;
-    if (sessions.length > 0 && sessions[0]!.sessionId) {
-      const resumed = await client.resumeSession(sessions[0]!.sessionId, args.cwd);
-      sid = resumed.sessionId ?? sessions[0]!.sessionId;
-    } else {
-      const created = await client.newSession(args.cwd);
-      sid = created.sessionId ?? null;
-    }
+    // 投递=直接 new（2026-12-19 探针勘正形）: session.v4 桶=cwd slug 维度零 profile 键
+    // ——resume 最新=跨席抢活会话（实锚: fsd serve resume 到 CEO board 活会话→单写者
+    // already-owned 拒·dsh 设计正确）——投递语义=单向消息注入新轮·零连续性需求——
+    // resume 面全去。桶膨胀面（每投递一会话）=治理候注（TTL/清理·非本令面如实注）。
+    const created = await client.newSession(args.cwd);
+    const sid = created.sessionId ?? null;
     if (!sid) throw new AcpClientError('no sessionId from session/new', 'protocol');
     const res = await client.prompt(sid, [{ type: 'text', text: args.message }]);
     const reply = collectReply(updates);
