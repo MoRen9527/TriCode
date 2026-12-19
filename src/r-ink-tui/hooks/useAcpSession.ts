@@ -38,6 +38,9 @@ export interface AcpSessionApi {
   todos: TodoTask[];
   /** 生命周期相位: booting=initialize/list 中; ready=可 send; closed/failed。 */
   phase: 'idle' | 'booting' | 'ready' | 'failed';
+  /** CEO 18:44 口谕: 历史加载态（boot/load 链 replayHistory 在途=true·毕/降级=false）——
+   *  渲染层加载态占位行消费（messages 空且 historyLoading=true→加载行·否则真零历史空态）。 */
+  historyLoading: boolean;
   /** C7 状态条席位徽标（bodMode='常驻 BOD'·直连形 null）——W1 静态形·租约/席位名 W2 中继接线动态化。 */
   seatBadge: string | null;
   /** C9 只读跟随态标示（bodMode W1 形=静态 true 占位——无租约=只读·租约面 W2 接线动态化）。 */
@@ -53,6 +56,9 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   const [outputTokens, setOutputTokens] = useState(0);
   const [todos, setTodos] = useState<TodoTask[]>([]);
   const [phase, setPhase] = useState<AcpSessionApi['phase']>('idle');
+  // CEO 18:44 口谕: boot/load 链历史加载态（replayHistory 置位·finally 归零——
+  // 「先空后有」误导窗消——加载期渲染层显加载态·零历史才是真零历史）。
+  const [historyLoading, setHistoryLoading] = useState(false);
   const clientRef = useRef<AcpClient | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const doneRef = useRef(false);
@@ -63,7 +69,10 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   // ── DEM-054 ③显示面: resume 接上后历史投影重放（boot 链与 loadSession 共用）──
   // session/history（dsh-acp 薄层 patch 面）→ replayHistoryUpdates 折叠 → 一次性 setMessages。
   // 服务端未 patch（-32601）→ 降级零历史零触（boot 链零炸·显示面候窗如实注零伪造）。
+  // CEO 18:44 口谕: 加载期 historyLoading=true（调方置）·finally 无条件归 false——
+  // 「零历史才是真零历史」：加载毕（含降级/空历史）态归零·空表即真零历史渲染。
   const replayHistory = useCallback(async (client: AcpClient, sid: string, cwd: string) => {
+    setHistoryLoading(true);
     try {
       const res = await client.sessionHistory(sid, cwd);
       const updates = (res.updates ?? []) as AcpUpdate[];
@@ -75,6 +84,8 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
       if (replayed.outputTokens !== null) setOutputTokens(replayed.outputTokens);
     } catch {
       // 降级: 服务端零 session/history 面（未 patch/旧版）——零历史接上（不伪装不炸链）。
+    } finally {
+      setHistoryLoading(false);
     }
   }, []);
 
@@ -359,10 +370,10 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   return useMemo(() => ({
     messages, send, isLoading: requestState !== 'idle', requestState, error, abort,
     sessionId: getSessionId, loadSession, listSessions, clearMessages, addSystemMessage,
-    inputTokens, outputTokens, model: 'acp', setModel, todos, phase,
+    inputTokens, outputTokens, model: 'acp', setModel, todos, phase, historyLoading,
     seatBadge: bodMode ? '常驻 BOD' : null,
     readOnlyFollow: Boolean(bodMode),
-  }), [messages, send, requestState, error, abort, getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, setModel, todos, phase, bodMode]);
+  }), [messages, send, requestState, error, abort, getSessionId, loadSession, clearMessages, addSystemMessage, inputTokens, outputTokens, setModel, todos, phase, historyLoading, bodMode]);
 }
 
 // ACP_METHODS 引用保持 (re-export 面: 段 2 联调时 hook 级调用免再 import)。
