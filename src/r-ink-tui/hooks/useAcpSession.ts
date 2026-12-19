@@ -7,7 +7,8 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { AcpClient, AcpClientError, ACP_METHODS, ACP_RELAY_QUEUED_UPDATE, newMsgId } from '../acp/acp-client.js';
 import type { AcpTransport, AcpSessionSummary } from '../acp/acp-client.js';
-import { applySessionUpdate, buildPromptBlocks, normalizeRelayDshUpdate, settleStreaming } from '../acp/session-mapping.js';
+import { applySessionUpdate, buildPromptBlocks, normalizeRelayDshUpdate, replayHistoryUpdates, settleStreaming } from '../acp/session-mapping.js';
+import type { AcpUpdate } from '../acp/session-mapping.js';
 import type { Message } from './useChat.js';
 import type { TodoTask } from '../components/TodoPanel.js';
 import type { RequestState } from './useChat.js';
@@ -59,9 +60,26 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
+  // ── DEM-054 ③显示面: resume 接上后历史投影重放（boot 链与 loadSession 共用）──
+  // session/history（dsh-acp 薄层 patch 面）→ replayHistoryUpdates 折叠 → 一次性 setMessages。
+  // 服务端未 patch（-32601）→ 降级零历史零触（boot 链零炸·显示面候窗如实注零伪造）。
+  const replayHistory = useCallback(async (client: AcpClient, sid: string, cwd: string) => {
+    try {
+      const res = await client.sessionHistory(sid, cwd);
+      const updates = (res.updates ?? []) as AcpUpdate[];
+      if (updates.length === 0) return;
+      const replayed = replayHistoryUpdates(updates);
+      if (clientRef.current !== client) return; // 实例一致性缝（unmount/换实例零 setState）
+      setMessages(replayed.messages);
+      if (replayed.inputTokens !== null) setInputTokens(replayed.inputTokens);
+      if (replayed.outputTokens !== null) setOutputTokens(replayed.outputTokens);
+    } catch {
+      // 降级: 服务端零 session/history 面（未 patch/旧版）——零历史接上（不伪装不炸链）。
+    }
+  }, []);
+
   // ── 通知/exit 处理器挂载（boot 与 abort 后 reboot 共用）──
-  const attachClientHandlers = useCallback((client: AcpClient) => {
-    client.onNotification(({ update }) => {
+  const attachClientHandlers = useCallback((client: AcpClient) => {    client.onNotification(({ update }) => {
       // C9 入队回执（W1 fixture 判别形·中继 W2 发此判别）：「排队中·前面 N 件」（E2 ≤5s 渲染面）。
       if (update.sessionUpdate === ACP_RELAY_QUEUED_UPDATE) {
         setMessages((prev) => [...prev, { role: 'assistant', content: `—— 排队中（前面 ${String(update.position ?? 0)} 件）`, isStreaming: false }]);
@@ -149,6 +167,9 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
         const created = await client.newSession(cwd);
         sid = created.sessionId ?? null;
       }
+      if (stale()) return false;
+      // ③显示面: resume 接上后历史投影（新会话零历史——sessionHistory 空 updates 零触形）。
+      if (sid) await replayHistory(client, sid, cwd);
       if (stale()) return false;
       if (!sid) throw new AcpClientError('no sessionId from session/new', 'protocol');
       sessionIdRef.current = sid;
@@ -313,10 +334,12 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
     const newSid = resumed.sessionId ?? sid;
     sessionIdRef.current = newSid;
     setSessionId(newSid);
-    // resume 接上=新轮续面；聊天区历史行渲染=③薄层候面（display-history 待命·如实注零伪造）
+    // ③显示面: resume 接上后历史投影重放（session/history → replayHistoryUpdates）——
+    // 服务端未 patch 面降级零历史（空列表如实·零伪造注）。
     setMessages([]);
-    return { messages: [] as Message[], sessionId: newSid };
-  }, [cwdOverride]);
+    await replayHistory(client, newSid, cwd);
+    return { messages: messagesRef.current, sessionId: newSid };
+  }, [cwdOverride, replayHistory]);
   const listSessions = useCallback(async () => {
     const client = clientRef.current;
     if (!client) return [];

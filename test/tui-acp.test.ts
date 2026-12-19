@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpClient, AcpClientError, ACP_METHODS } from '../src/r-ink-tui/acp/acp-client.js';
-import { applySessionUpdate, settleStreaming, buildPromptBlocks, normalizeRelayDshUpdate } from '../src/r-ink-tui/acp/session-mapping.js';
+import { applySessionUpdate, settleStreaming, buildPromptBlocks, normalizeRelayDshUpdate, replayHistoryUpdates } from '../src/r-ink-tui/acp/session-mapping.js';
 import type { Message } from '../src/r-ink-tui/hooks/useChat.js';
 
 /**
@@ -331,4 +331,63 @@ test('frame layer: non-json stdout lines are ignored silently', async () => {
   await new Promise((r) => setTimeout(r, 400));
   await client.dispose();
   assert.ok((got as { sessionUpdate?: string })?.sessionUpdate === 'agent_message_chunk', 'JSON 帧应被分发, 横幅行被忽略');
+});
+
+// ── DEM-054 ③显示面: session/history 重放折叠白盒（replayHistoryUpdates）──
+test('history-replay: multi-turn fold matches live rendering shape', () => {
+  const updates = [
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'q1' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a1-' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a1b' } },
+    { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'bash', kind: 'other', status: 'in_progress', rawInput: 'ls' },
+    { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', contentText: 'out1' },
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'q2' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a2' } },
+  ];
+  const res = replayHistoryUpdates(updates as never);
+  // 轮 1: user + assistant(content=a1-a1b·blocks=[text,tool_use(done),tool_result]) —— settle 翻面
+  assert.equal(res.messages[0]!.role, 'user');
+  assert.equal(res.messages[0]!.content, 'q1');
+  assert.equal(res.messages[1]!.role, 'assistant');
+  assert.equal(res.messages[1]!.content, 'a1-a1b');
+  assert.equal(res.messages[1]!.isStreaming, false, '轮边界 settle 翻面');
+  const blocks = res.messages[1]!.blocks ?? [];
+  assert.equal(blocks[0]?.type, 'text');
+  assert.equal(blocks[1]?.type, 'tool_use');
+  assert.equal(blocks[1]?.toolStatus, 'done', 'tool result 相邻折叠落 done');
+  assert.equal(blocks[2]?.type, 'tool_result');
+  // 轮 2: user + assistant(a2·末尾统一 settle)
+  assert.equal(res.messages[2]!.content, 'q2');
+  assert.equal(res.messages[3]!.content, 'a2');
+  assert.equal(res.messages[3]!.isStreaming, false, '末尾统一 settle');
+  assert.equal(res.appliedCount, 7);
+});
+
+test('history-replay: thought block and empty-round filtering', () => {
+  const updates = [
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'q' } },
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'think' } },
+    // 零回复轮（被打断形）: user 后无 chunk
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'q2' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a2' } },
+  ];
+  const res = replayHistoryUpdates(updates as never);
+  assert.equal(res.messages.length, 4, '空 assistant 容器被滤除');
+  assert.equal(res.messages[1]!.thinking, 'think', 'thought 折叠进容器 thinking 面');
+  assert.ok(!res.messages.some((m) => m.role === 'assistant' && (m.content ?? '') === '' && (m.blocks?.length ?? 0) === 0 && (m.thinking ?? '') === ''), '零内容 assistant 行零残留');
+});
+
+test('history-replay: usage tail and unknown-kind tolerance and empty input', () => {
+  const res = replayHistoryUpdates([
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'q' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a' } },
+    { sessionUpdate: 'usage_update', inputTokens: 100, outputTokens: 7 },
+    { sessionUpdate: 'future_kind_xyz' },
+  ] as never);
+  assert.equal(res.inputTokens, 100);
+  assert.equal(res.outputTokens, 7);
+  assert.equal(res.messages.length, 2, '未知判别零触');
+  const empty = replayHistoryUpdates([]);
+  assert.deepEqual(empty.messages, []);
+  assert.equal(empty.appliedCount, 0);
 });

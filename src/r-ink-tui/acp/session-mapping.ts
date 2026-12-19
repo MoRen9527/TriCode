@@ -194,6 +194,74 @@ export function applySessionUpdate(messages: Message[], update: AcpUpdate): Appl
   return none; // 未知判别: 前向兼容忽略。
 }
 
+// ── DEM-054 ③显示面: session/history updates 重放折叠（历史渲染与 live 同源同形）──
+/** 重放折叠结果（messages+历史 usage 末值+命中计数·debug 面）。 */
+export interface ReplayHistoryResult {
+  messages: Message[];
+  inputTokens: number | null;
+  outputTokens: number | null;
+  appliedCount: number;
+}
+
+/**
+ * session/history updates → Message[] 重放折叠（纯函数·node:test 直测靶）。
+ * 折叠形: user_message_chunk=轮边界（settle 前轮+push user 行——后续 chunk 由新 streaming
+ * 容器承接）·chunk/thought/tool_call/tool_call_update/usage_update → applySessionUpdate
+ * 复用（target=尾 streaming 容器·live 同源投影——历史与 live 渲染同形同构）;
+ * 未知判别零触（前向兼容）。末尾统一 settle（pending tool_use 落 done）+滤空容器
+ * （被打断/零回复轮的空 assistant 行不渲染）。
+ * 首个 chunk 前零 user 边界面=匿名容器防御承接（dsh 历史恒以 user/message 开面）。
+ * 服务端投影序=dsh 事件 seq 单调（user 先行·tool call→result 相邻）——容器生命周期天然对齐。
+ */
+export function replayHistoryUpdates(updates: AcpUpdate[]): ReplayHistoryResult {
+  let messages: Message[] = [];
+  let containerOpen = false;
+  let inputTokens: number | null = null;
+  let outputTokens: number | null = null;
+  let appliedCount = 0;
+  const ensureContainer = () => {
+    if (containerOpen) return;
+    messages = [...messages, { role: 'assistant', content: '', isStreaming: true, toolCalls: [], blocks: [] }];
+    containerOpen = true;
+  };
+  for (const update of updates) {
+    if (!update || typeof update.sessionUpdate !== 'string') continue;
+    if (update.sessionUpdate === 'user_message_chunk') {
+      const text = typeof update.content?.text === 'string' ? update.content.text : '';
+      if (containerOpen) {
+        messages = settleStreaming(messages);
+        containerOpen = false;
+      }
+      messages = [...messages, { role: 'user', content: text, isStreaming: false }];
+      appliedCount += 1;
+      continue;
+    }
+    if (update.sessionUpdate === 'usage_update') {
+      const res = applySessionUpdate(messages, update);
+      if (res.inputTokens !== null) inputTokens = res.inputTokens;
+      if (res.outputTokens !== null) outputTokens = res.outputTokens;
+      if (res.applied) appliedCount += 1;
+      continue;
+    }
+    ensureContainer();
+    const res = applySessionUpdate(messages, update);
+    if (res.applied) {
+      messages = res.messages;
+      appliedCount += 1;
+    }
+  }
+  if (containerOpen) messages = settleStreaming(messages);
+  // 空容器滤除（零 content/零 blocks/零 thinking 的 assistant 行=零回复轮·不渲染）。
+  const final = messages.filter((m) => !(
+    m.role === 'assistant'
+    && !m.isStreaming
+    && (m.content ?? '') === ''
+    && (m.blocks?.length ?? 0) === 0
+    && (m.thinking ?? '') === ''
+  ));
+  return { messages: final, inputTokens, outputTokens, appliedCount };
+}
+
 /** settlement: prompt response 到达 (或 error) 时翻转流式尾——pending tool_use 落 done。 */
 export function settleStreaming(messages: Message[], opts?: { errorText?: string }): Message[] {
   const list = [...messages];

@@ -20,6 +20,8 @@ export const ACP_METHODS = {
   sessionResume: 'session/resume',
   sessionPrompt: 'session/prompt',
   sessionClose: 'session/close',
+  /** DEM-054 ③显示面: dsh-acp 扩展方法（薄层 patch 面·服务端未 patch 面 -32601 →调用方降级）。 */
+  sessionHistory: 'session/history',
 } as const;
 
 /** 唯一通知 method: SessionNotification{sessionId, update{sessionUpdate 判别}}。 */
@@ -343,6 +345,18 @@ export class AcpClient {
   /** 裁决③: 正常退出 close —— P0' 实证 close 后段仍 resumable。 */
   closeSession(sessionId: string): Promise<unknown> {
     return this.request(ACP_METHODS.sessionClose, { sessionId }).catch(() => undefined);
+  }
+
+  /** DEM-054 ③显示面: 会话历史拉取（dsh-acp session/history 扩展·薄层 patch 链同族）。
+   *  响应 updates=session/update params 判别族（live 通知同形·投影序=事件 seq 单调）;
+   *  nextOffset=事件超页时分页游标（缺省 length=服务端 4096 事件页）。
+   *  服务端未 patch 面=-32601 method not found → 调用方降级零历史（boot 链零炸）。 */
+  sessionHistory(sessionId: string, cwd?: string, offset?: number): Promise<{ updates?: Array<Record<string, unknown>>; nextOffset?: number }> {
+    return this.request(ACP_METHODS.sessionHistory, {
+      sessionId,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(offset !== undefined ? { offset } : {}),
+    });
   }
 
   // ── C5/M-7 中继面扩展（W1 fixture 形对表·服务端=W2 中继面）──
