@@ -41,7 +41,7 @@ export interface AcpSessionApi {
   readOnlyFollow: boolean;
 }
 
-export function useAcpSession({ enabled, transport, bodMode }: { enabled: boolean; transport?: AcpTransport; bodMode?: boolean }): AcpSessionApi {
+export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }: { enabled: boolean; transport?: AcpTransport; bodMode?: boolean; /** host 侧会话 cwd 覆盖（acp-ssh 跨机形——缺省 process.cwd()） */ cwd?: string }): AcpSessionApi {
   const [messages, setMessages] = useState<Message[]>([]);
   const [requestState, setRequestState] = useState<RequestState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -131,7 +131,9 @@ export function useAcpSession({ enabled, transport, bodMode }: { enabled: boolea
       client.start();
       await client.initialize({ protocolVersion: 1, clientInfo: CLIENT_INFO });
       if (stale()) return false;
-      const cwd = process.cwd();
+      // cwd=host 侧会话路径（acp-ssh 跨机形=host 侧 /srv/fleet 缺省——本机 process.cwd() 是
+      // Windows 客户端路径，TOS 侧 session/new 校验绝对路径拒（CEO 实连 -32602 实锚修）。
+      const cwd = cwdOverride ?? process.cwd();
       const list = await client.listSessions(cwd).catch((): { sessions?: AcpSessionSummary[] } => ({ sessions: [] }));
       if (stale()) return false;
       const sessions = [...(list.sessions ?? [])].sort((a, b) =>

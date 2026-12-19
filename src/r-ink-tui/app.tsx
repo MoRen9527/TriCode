@@ -151,7 +151,7 @@ export default function App({ onAbortRef, onCtrlCRef, resume, backend, onExitRef
       // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次形（host/seat 由 cli 层定）
       [],
     );
-    const acp = useAcpSession({ enabled: acpBackend || bodRelayMode || acpSshMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : { ...(acpSshMode && sshTransport ? { transport: sshTransport } : {}) }) });
+    const acp = useAcpSession({ enabled: acpBackend || bodRelayMode || acpSshMode, ...(bodRelayMode ? { transport: bodTransport, bodMode: true } : { ...(acpSshMode && sshTransport ? { transport: sshTransport, cwd: acpSsh?.cwd ?? '/srv/fleet' } : {}) }) });
     const attachBackend = backend === 'daemon-attach';
     const attachSession = useDaemonAttach({ enabled: attachBackend, attach: daemonAttach });
     const daemonChat = useChat();

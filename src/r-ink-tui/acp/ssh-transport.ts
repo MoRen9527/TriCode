@@ -25,6 +25,8 @@ export interface SshTransportOptions {
   remoteDsh?: string;
   /** 远端 serve cwd（命令串内 cd·SDE 接缝③ 最稳形）。 */
   remoteCwd?: string;
+  /** host 侧会话 cwd（session/new+resume params 面——缺省 /srv/fleet·app 层透传 useAcpSession options.cwd）。 */
+  cwd?: string;
   /** ssh 可执行（缺省 'ssh'——CEO 本机 PATH/ssh config 别名面）。 */
   sshBin?: string;
   /** 额外 ssh 参数（-o BatchMode=yes 等注入点）。 */
