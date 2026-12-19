@@ -45,8 +45,9 @@ export class InputPipeline {
       // Kitty keyboard protocol enable (CSI > 1u, flags=1 disambiguate): shift+enter
       // 在支持终端（WT 1.22+/kitty）序列化为 CSI u 形——key.shift 判别面激活（CEO
       // shift+enter 换行口谕·parse-keypress kittyKeyboard 响应面已备零发出面实锚修）。
-      // 不支持终端=零变化（原 \r 形·零破坏）。
-      this.stdin.write('\x1b[>1u')
+      // 不支持终端=零变化（原 \r 形·零破坏）。写 stdout（终端控制序列=输出流——stdin
+      // 为 ReadStream 不可写·EPIPE 实锚修·BOD 诊断形照）——try 包零 crash。
+      try { process.stdout.write('\x1b[>1u') } catch { /* best-effort */ }
     }
     this.rawModeCount++
   }
@@ -57,8 +58,8 @@ export class InputPipeline {
     if (--this.rawModeCount === 0) {
       this.stdin.removeListener('readable', this.handleReadable)
       this.stdin.setRawMode(false as any)
-      // Kitty keyboard protocol pop（CSI < u 恢复终端原态·与 enable 配对）
-      this.stdin.write('\x1b[<u')
+      // Kitty keyboard protocol pop（CSI < u 恢复终端原态·与 enable 配对·stdout 同形）
+      try { process.stdout.write('\x1b[<u') } catch { /* best-effort */ }
     }
     // NOTE: do NOT removeAllListeners here. stop() is driven by the
     // raw-mode refcount (useInput's setRawMode(false) on blur/teardown),
