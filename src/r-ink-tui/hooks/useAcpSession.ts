@@ -56,9 +56,11 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
   const [outputTokens, setOutputTokens] = useState(0);
   const [todos, setTodos] = useState<TodoTask[]>([]);
   const [phase, setPhase] = useState<AcpSessionApi['phase']>('idle');
-  // CEO 18:44 口谕: boot/load 链历史加载态（replayHistory 置位·finally 归零——
-  // 「先空后有」误导窗消——加载期渲染层显加载态·零历史才是真零历史）。
-  const [historyLoading, setHistoryLoading] = useState(false);
+  // CEO 18:44 口谕+18:51 勘正: boot/load 链历史加载态——**初始即 true**（CEO 实测勘正:
+  // 置位晚于 UI 挂载=先空后加载态误导窗仍在——第一帧起即占位·空界面任何时刻不出现）——
+  // 归零点全谱: replayHistory finally（历史毕/降级/空历史探针毕=真零历史）+boot 失败面
+  // （failed 态非加载态）+bodMode backfill 毕。渲染门=acpBackend（非 acp 后端零触）。
+  const [historyLoading, setHistoryLoading] = useState(true);
   const clientRef = useRef<AcpClient | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const doneRef = useRef(false);
@@ -116,6 +118,7 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
     });
     client.onExit((code) => {
       setError((prev) => prev ?? `dsh process exited (code=${code})`);
+      setHistoryLoading(false); // 进程死=加载中断（failed 态非加载态）
       setPhase('failed');
       setRequestState('idle');
     });
@@ -149,10 +152,19 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
         setRequestState('idle');
         setPhase('ready');
         return true;
+        await client.subscribeLive();
+        if (stale()) return false;
+        sessionIdRef.current = 'bod-relay';
+        setSessionId('bod-relay');
+        setRequestState('idle');
+        setHistoryLoading(false); // 18:51 勘正: backfill 毕归零（加载态=backfill 在途窗）
+        setPhase('ready');
+        return true;
       } catch (err) {
         if (stale()) return false;
         const e = err as AcpClientError;
         setError(e.stderrTail ? `${e.message} :: ${e.stderrTail.slice(-400)}` : e.message);
+        setHistoryLoading(false); // failed 态非加载态
         setPhase('failed');
         setRequestState('idle');
         return false;
@@ -192,6 +204,7 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
       if (stale()) return false;
       const e = err as AcpClientError;
       setError(e.stderrTail ? `${e.message} :: ${e.stderrTail.slice(-400)}` : e.message);
+      setHistoryLoading(false); // failed 态非加载态（18:51 勘正·boot 失败归零）
       setPhase('failed');
       setRequestState('idle');
       return false;
