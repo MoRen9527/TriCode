@@ -42,6 +42,11 @@ export class InputPipeline {
       this.stdin.setRawMode(true as any)
       // suppress TS: setRawMode expects boolean arg
       this.stdin.addListener('readable', this.handleReadable)
+      // Kitty keyboard protocol enable (CSI > 1u, flags=1 disambiguate): shift+enter
+      // 在支持终端（WT 1.22+/kitty）序列化为 CSI u 形——key.shift 判别面激活（CEO
+      // shift+enter 换行口谕·parse-keypress kittyKeyboard 响应面已备零发出面实锚修）。
+      // 不支持终端=零变化（原 \r 形·零破坏）。
+      this.stdin.write('\x1b[>1u')
     }
     this.rawModeCount++
   }
@@ -52,6 +57,8 @@ export class InputPipeline {
     if (--this.rawModeCount === 0) {
       this.stdin.removeListener('readable', this.handleReadable)
       this.stdin.setRawMode(false as any)
+      // Kitty keyboard protocol pop（CSI < u 恢复终端原态·与 enable 配对）
+      this.stdin.write('\x1b[<u')
     }
     // NOTE: do NOT removeAllListeners here. stop() is driven by the
     // raw-mode refcount (useInput's setRawMode(false) on blur/teardown),
