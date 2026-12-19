@@ -44,8 +44,10 @@ export function assistantOriginLabel(msg): string | null {
 }
 const UserMessage = React.memo(function UserMessage({ msg }) {
     const theme = useTheme();
+    // CEO 2026-12-19 17:52 口谕: CC 风格「> 」前缀形——零竖标零标行零横线分隔
+    // （间距由 paddingBottom 承载）；origin 区分=色面（daemon=info·tui/普通=warning）。
     const color = msg.origin === 'daemon' ? theme.info : theme.warning;
-    return React.createElement(Box, { flexDirection: "column", paddingBottom: 1 }, React.createElement(Box, { paddingLeft: 1 }, React.createElement(Text, { color, bold: true }, userOriginLabel(msg))), React.createElement(Box, { paddingLeft: 2 }, React.createElement(Text, null, msg.content)));
+    return React.createElement(Box, { paddingLeft: 1, paddingBottom: 1 }, React.createElement(Text, { color }, '> ' + msg.content));
 });
 // ── ToolResultLine — dim tool output preview ──
 // P2-Batch1-#1: 传递 isToolResult 给 Markdown 启用 diff 渲染
@@ -679,15 +681,11 @@ PR number: ${args.trim() || '(please list open PRs first)'}`;
             }
         }
     }
-    // ── Build message elements with separators ──
+    // ── Build message elements（CEO 2026-12-19 17:52 口谕: 横线分隔去——CC 风格零分隔线·
+    // 间距由各消息 paddingBottom:1 承载）──
     const messageElements = [];
     displayMsgs.forEach((msg, i) => {
         messageElements.push(React.createElement(Box, { key: "msg-" + i }, renderMessage(msg, verbose)));
-        // Separator after each message except the very last one
-        const isLastDisplay = i === displayMsgs.length - 1;
-        if (!isLastDisplay || hasStreaming) {
-            messageElements.push(React.createElement(Text, { key: "sep-" + i, dimColor: true }, '───'));
-        }
     });
     // Streaming message (no trailing separator)
     if (hasStreaming) {
