@@ -39,6 +39,24 @@ export function busyTimeoutNotice(waitedSec: number, timeoutMs: number): string 
   return `席忙排队超时（已等 ${Math.floor(Math.max(0, waitedSec))}s > 上限 ${Math.round(timeoutMs / 1000)}s）·本条未投出，请稍后重试`;
 }
 
+/**
+ * A8-5（DEM-055 增补二十六读数③b·CTO 归窗修形）：错误帧格式化。
+ * 错误结果行降级 ASCII（⎿/✗ 在部分中文 Windows 控制台字体缺字形=□□ tofu）；
+ * body 为 JSON error 载荷时提取可读 message（防裸 English JSON 直吐）。
+ */
+export function formatErrorBody(body: string): string {
+  const raw = body.trim();
+  if (!raw.startsWith('{')) return raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+    const msg = parsed.error;
+    const text = typeof msg === 'string' ? msg : typeof parsed.message === 'string' ? parsed.message : (msg && typeof msg === 'object' && typeof (msg as { message?: unknown }).message === 'string' ? (msg as { message: string }).message : null);
+    return text ? text.slice(0, 200) : raw;
+  } catch {
+    return raw;
+  }
+}
+
 /** 工具行文案（②·CC TUI 对齐形）：⏺ 调用行 / ⎿ 结果行。 */
 export function attachToolLine(kind: 'tool_call' | 'tool_result', name?: string, summary?: string, isError?: boolean): string | null {
   if (kind === 'tool_call') {
@@ -46,8 +64,13 @@ export function attachToolLine(kind: 'tool_call' | 'tool_result', name?: string,
     const args = summary && summary.trim() ? `(${summary.trim().slice(0, 120)})` : '';
     return `⏺ ${name}${args}`;
   }
+  if (isError) {
+    // A8-5：错误行 ASCII 形（tofu 免疫）+ JSON error 载荷美化
+    const body = summary && summary.trim() ? formatErrorBody(summary.trim()).slice(0, 160) : '(error)';
+    return `  - x ${body}`;
+  }
   const body = summary && summary.trim() ? summary.trim().slice(0, 160) : '(done)';
-  return `  ⎿ ${isError ? '✗ ' : ''}${body}`;
+  return `  ⎿ ${body}`;
 }
 
 export function daemonAttachMessageToChat(event: DaemonAttachMessage): Message | null {

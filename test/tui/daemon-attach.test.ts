@@ -68,6 +68,8 @@ test('attachToolLine: ⏺ 调用行/⎿ 结果行/缺名拒出', () => {
   assert.equal(attachToolLine('tool_call', 'ShellExec', '{"command":"dir","x":1}', false), '⏺ ShellExec({"command":"dir","x":1})');
   assert.match(attachToolLine('tool_call', 'Edit', 'x'.repeat(300), false)!, /\(x{120}\)/, '长参数截 120');
   assert.equal(attachToolLine('tool_result', undefined, 'file-a.txt', false), '  ⎿ file-a.txt');
-  assert.equal(attachToolLine('tool_result', undefined, 'boom', true), '  ⎿ ✗ boom');
+  // A8-5（DEM-055 增补二十六读数③b·CTO 归窗修形）：错误行 ASCII 形（⎿/✗ tofu 免疫）
+  assert.equal(attachToolLine('tool_result', undefined, 'boom', true), '  - x boom');
+  assert.equal(attachToolLine('tool_result', undefined, '{"error":{"message":"bad"}}', true), '  - x bad', 'JSON error 载荷美化');
   assert.equal(attachToolLine('tool_call', '', undefined, false), null, '空名调用行不出');
 });
