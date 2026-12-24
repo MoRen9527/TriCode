@@ -5,8 +5,8 @@
 // 有段 resume 最新 / 无段 session/new; 卸载 close (P0' 实证 close 后仍 resumable)。
 // 映射逻辑全在 session-mapping.ts 纯函数 —— 本文件只是 React state 绑定壳。
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import { AcpClient, AcpClientError, ACP_METHODS, ACP_RELAY_QUEUED_UPDATE, newMsgId } from '../acp/acp-client.js';
-import type { AcpTransport, AcpSessionSummary } from '../acp/acp-client.js';
+import { AcpClient, AcpClientError, ACP_METHODS, ACP_RELAY_QUEUED_UPDATE, newMsgId } from '@tricode/acp-frame';
+import type { AcpTransport, AcpSessionSummary } from '@tricode/acp-frame';
 import { applySessionUpdate, buildPromptBlocks, normalizeRelayDshUpdate, replayHistoryUpdates, settleStreaming } from '../acp/session-mapping.js';
 import type { AcpUpdate } from '../acp/session-mapping.js';
 import type { Message } from './useChat.js';
@@ -139,7 +139,7 @@ export function useAcpSession({ enabled, transport, bodMode, cwd: cwdOverride }:
         client.start();
         await client.initialize({ protocolVersion: 1, clientInfo: CLIENT_INFO });
         if (stale()) return false;
-        const backfill = await client.backfillTurns().catch(() => ({ turns: [] as import('../acp/acp-client.js').AcpBackfillTurn[] }));
+        const backfill = await client.backfillTurns().catch(() => ({ turns: [] as import('@tricode/acp-frame').AcpBackfillTurn[] }));
         if (stale()) return false;
         setMessages(backfill.turns.map((t) => ({
           role: t.role === 'user' ? 'user' as const : 'assistant' as const,

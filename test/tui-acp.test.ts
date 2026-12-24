@@ -5,7 +5,7 @@
 // D-46: debug 面断言只含 method/update 类型, 零内容面。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AcpClient, AcpClientError, ACP_METHODS } from '../src/r-ink-tui/acp/acp-client.js';
+import { AcpClient, AcpClientError, ACP_METHODS } from '@tricode/acp-frame';
 import { applySessionUpdate, settleStreaming, buildPromptBlocks, normalizeRelayDshUpdate, replayHistoryUpdates } from '../src/r-ink-tui/acp/session-mapping.js';
 import type { Message } from '../src/r-ink-tui/hooks/useChat.js';
 

@@ -7,7 +7,7 @@
 // types during Phase 2 (fork migration).
 import React, { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Box, Text } from './fork.js';
-import { WebSocketTransport } from './acp/acp-client.js';
+import { WebSocketTransport } from '@tricode/acp-frame';
 import { SshTransport } from './acp/ssh-transport.js';
 import stringWidth from 'string-width';
 // P10: CC terminal input layer replaces npm ink useInput

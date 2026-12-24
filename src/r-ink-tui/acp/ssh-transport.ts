@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { AcpTransport } from './acp-client.js';
+import type { AcpTransport } from '@tricode/acp-frame';
 
 /** stderr 环形捕获上限（acp-client 同形 4KB）。 */
 const STDERR_TAIL_BYTES = 4 * 1024;

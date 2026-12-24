@@ -1,4 +1,4 @@
-// ── ACP (Agent Client Protocol) stdio client · dsh --profile acp 子进程面 ──
+// ── @tricode/acp-frame（DEM-055 P2.5 三批·acp-client 抽包·CTO 划界卷 60fda5dfe）──// 原体自 TriCode src/r-ink-tui/acp/acp-client.ts 逐字迁（529 行·2026-12-24·零行为变更）——// A2 同形迁移纪律：溯源头注释+消费面改线+全量守门零回归+第二宿主冒烟。// 依赖方向裁（CTO）：主消费方=TriCode r-ink-tui 5 文件——仓边界=TriCode（拒底仓反向依赖上层仓）。// 职责分域：本包=ACP newline-delimited JSON-RPC 帧层（与 @tricompany/protocol-adapter wire 转换分域不混）。// ── ACP (Agent Client Protocol) stdio client · dsh --profile acp 子进程面 ──
 // D' 段 1 (架构稿 docs/execution/dprime-tui-acp-architecture-20261020.md):
 //  - 裁决①: 不引入 @agentclientprotocol/sdk —— newline-delimited JSON-RPC 帧层自写
 //    (5 请求 + 1 通知 + session/close 附加, ~200 行)。

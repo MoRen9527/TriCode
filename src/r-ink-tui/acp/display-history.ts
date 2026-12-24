@@ -5,7 +5,7 @@
 // 裁决①承（dprime 架构稿 D' 段 1·现役 acp-client.ts 同族）: @agentclientprotocol/sdk=refs 实锚（帧名/形对表基准）, 不引入依赖。
 // C5 形承: 回填单位=turn（AcpBackfillTurn 同形）·先回填后跟 live（UX6·D2 白屏消）。
 // D-46: 本件零 console 打印; 零内容面日志。
-import type { AcpBackfillTurn } from './acp-client.js';
+import type { AcpBackfillTurn } from '@tricode/acp-frame';
 
 /** 展示缓冲容量缺省（与 C5 N=200 轮同族）。opts 显式 > env > 代码默认（兜底三律）。 */
 export const DISPLAY_HISTORY_CAPACITY_DEFAULT = 200;

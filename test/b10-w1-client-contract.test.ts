@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
   AcpClient, WebSocketTransport, newMsgId, ACP_METHODS, ACP_RELAY_METHODS,
-} from '../src/r-ink-tui/acp/acp-client.js';
+} from '@tricode/acp-frame';
 
 // ── mock WebSocket（fixture 形·事件面与 node:22 内置同构: onopen/onmessage/onclose/addEventListener）──
 class MockWebSocket {

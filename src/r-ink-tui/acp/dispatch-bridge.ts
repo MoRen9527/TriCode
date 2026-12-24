@@ -10,7 +10,7 @@
 //        [--message "text" | stdin] [--cwd /srv/fleet] [--dsh-bin /srv/fleet/dsh22-current]
 //        [--timeout-ms 270000]
 // 回执: stdout 一行 JSON {ok, reply?, sessionId?, stopReason?, error?}——exit ok?0:1。
-import { AcpClient, AcpClientError } from './acp-client.js';
+import { AcpClient, AcpClientError } from '@tricode/acp-frame';
 import type { AcpUpdate } from './session-mapping.js';
 
 interface BridgeArgs {
